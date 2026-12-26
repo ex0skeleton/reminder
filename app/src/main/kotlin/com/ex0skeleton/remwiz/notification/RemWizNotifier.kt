@@ -131,7 +131,7 @@ object RemWizNotifier {
       }
     }
 
-    val collapsedViews = buildRemoteViews(showFullNote = reminder.note.isNotBlank())
+    val compactViews = buildRemoteViews(showFullNote = false)
     val expandedViews = buildRemoteViews(showFullNote = true)
 
     val fullContentText = buildString {
@@ -147,9 +147,9 @@ object RemWizNotifier {
       .setSmallIcon(R.drawable.ic_notif_bell)
       .setContentTitle(reminder.title.ifBlank { "RemWiz Reminder" })
       .setContentText(fullContentText)
-      .setCustomContentView(collapsedViews)
+      .setCustomContentView(compactViews)
       .setCustomBigContentView(expandedViews)
-      .setCustomHeadsUpContentView(expandedViews)
+      .setCustomHeadsUpContentView(compactViews)
       .setStyle(NotificationCompat.DecoratedCustomViewStyle())
       .setContentIntent(openIntent)
       .setDeleteIntent(swipeDismissPendingIntent)

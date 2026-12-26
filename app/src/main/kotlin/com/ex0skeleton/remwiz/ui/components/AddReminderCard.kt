@@ -418,7 +418,7 @@ fun AddReminderCardOverlay(
 
         Spacer(Modifier.height(10.dp))
 
-        // Snooze Row (OFF by default; turning ON prompts user to set snooze time)
+        // Snooze Row (OFF by default; turning ON prompts user to set snooze time, Cancel keeps it OFF)
         LiquidGlassCard(
           cornerRadius = 18.dp,
           fillColor = Color(0xFF1A1A1E),
@@ -426,7 +426,6 @@ fun AddReminderCardOverlay(
           modifier = Modifier
             .fillMaxWidth()
             .clickable {
-              snoozeEnabled = true
               showSnoozeDialog = true
             },
         ) {
@@ -452,9 +451,11 @@ fun AddReminderCardOverlay(
             Switch(
               checked = snoozeEnabled,
               onCheckedChange = { checked ->
-                snoozeEnabled = checked
                 if (checked) {
+                  // Only enable snooze once the user confirms a duration in the dialog
                   showSnoozeDialog = true
+                } else {
+                  snoozeEnabled = false
                 }
               },
               colors = SwitchDefaults.colors(

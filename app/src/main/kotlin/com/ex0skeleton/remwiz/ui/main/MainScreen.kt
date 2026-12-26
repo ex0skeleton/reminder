@@ -606,7 +606,7 @@ private fun ReminderGlassItemCard(
           text = reminder.note,
           color = MutedGrey,
           fontSize = 12.sp,
-          maxLines = 3,
+          maxLines = 1,
           overflow = TextOverflow.Ellipsis,
         )
       }

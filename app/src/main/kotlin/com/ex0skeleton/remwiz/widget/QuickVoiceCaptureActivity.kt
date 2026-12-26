@@ -1,8 +1,11 @@
 package com.ex0skeleton.remwiz.widget
 
 import android.Manifest
+import android.app.Activity
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.speech.RecognizerIntent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -62,6 +65,7 @@ import kotlinx.coroutines.launch
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZonedDateTime
+import java.util.Locale
 
 /**
  * Translucent floating voice-capture sheet launched directly from the RemWiz Home Screen Widget.
@@ -120,23 +124,57 @@ private fun QuickVoiceCaptureScreen(
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
   var isListening by remember { mutableStateOf(false) }
-  var liveTranscript by remember { mutableStateOf("") }
   var errorText by remember { mutableStateOf<String?>(null) }
   var parsedResult by remember { mutableStateOf<ParsedVoiceReminder?>(null) }
+
+  fun handleFinalTranscript(text: String) {
+    isListening = false
+    errorText = null
+    val parsed = onParse(text)
+    if (parsed.title.isNotBlank() && parsed.hour12 != null && parsed.isPm != null) {
+      onSave(parsed, onClose)
+    } else {
+      parsedResult = parsed
+    }
+  }
+
+  val systemVoiceLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.StartActivityForResult()
+  ) { result ->
+    isListening = false
+    if (result.resultCode == Activity.RESULT_OK) {
+      val spoken = result.data
+        ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+        ?.firstOrNull()
+        .orEmpty()
+        .trim()
+      if (spoken.isNotBlank()) {
+        handleFinalTranscript(spoken)
+      } else {
+        errorText = "Didn't catch any speech. Tap to try again."
+      }
+    }
+  }
 
   val speechSession = remember {
     OfflineSpeechSession(
       context = context.applicationContext,
-      onTranscriptUpdate = { liveTranscript = it },
-      onFinalTranscript = { text ->
-        isListening = false
-        liveTranscript = ""
-        parsedResult = onParse(text)
-      },
+      onTranscriptUpdate = {},
+      onFinalTranscript = { text -> handleFinalTranscript(text) },
       onError = { err ->
         isListening = false
-        liveTranscript = ""
         errorText = err
+      },
+      onRequestSystemVoiceSheet = {
+        isListening = false
+        val fallbackIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+          putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+          putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
+          putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak task, time and repeat")
+        }
+        runCatching { systemVoiceLauncher.launch(fallbackIntent) }.onFailure {
+          errorText = "Voice input is unavailable on this device."
+        }
       },
     )
   }
@@ -219,7 +257,6 @@ private fun QuickVoiceCaptureScreen(
                   speechSession.finishAndAnalyze()
                 } else {
                   errorText = null
-                  liveTranscript = ""
                   isListening = true
                   speechSession.start(preferOffline = true)
                 }
@@ -238,10 +275,9 @@ private fun QuickVoiceCaptureScreen(
 
           Text(
             text = when {
-              isListening && liveTranscript.isNotBlank() -> "\"$liveTranscript\"\n\nTap checkmark when done speaking"
-              isListening -> "Listening freely... Speak task, time & repeat, then tap checkmark"
+              isListening -> "Listening... Tap check when done"
               errorText != null -> errorText!!
-              else -> "Tap mic to speak your reminder"
+              else -> "Speak freely in any order (tap mic to start)"
             },
             color = CoolSilver,
             fontSize = 13.sp,

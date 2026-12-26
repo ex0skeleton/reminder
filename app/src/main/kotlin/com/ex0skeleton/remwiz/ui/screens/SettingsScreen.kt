@@ -228,7 +228,7 @@ fun SettingsScreen(
                 text = if (settings.defaultNagEnabled) {
                   "Auto re-alerts until marked Done or Repeat"
                 } else {
-                  "Off — rings once unless per-task Snooze is On"
+                  "Off: rings once unless per-task Snooze is On"
                 },
                 color = CoolSilver,
                 fontSize = 12.sp,

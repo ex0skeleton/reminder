@@ -1,9 +1,11 @@
 package com.ex0skeleton.remwiz.ui.components
 
 import android.Manifest
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -35,10 +37,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
@@ -71,35 +75,40 @@ import com.ex0skeleton.remwiz.ui.theme.ObsidianBlack
 import com.ex0skeleton.remwiz.ui.theme.PureWhite
 import com.ex0skeleton.remwiz.ui.theme.SoftWhite
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 /**
- * Pause-tolerant offline speech capture session.
- * Accumulates speech chunks across natural pauses ("umm...", thinking, self-corrections)
- * and keeps listening until the user taps the Stop/Done button.
+ * Pause-tolerant offline speech capture session with automatic fallback across:
+ * 1) Android 12+ on-device recognizer, 2) standard SpeechRecognizer, 3) system voice sheet.
  */
 class OfflineSpeechSession(
   private val context: Context,
   private val onTranscriptUpdate: (String) -> Unit,
   private val onFinalTranscript: (String) -> Unit,
   private val onError: (String) -> Unit,
+  private val onRequestSystemVoiceSheet: () -> Unit = {},
 ) {
   private var recognizer: SpeechRecognizer? = null
   private val mainHandler = Handler(Looper.getMainLooper())
   private val accumulatedChunks = mutableListOf<String>()
   private var active = false
   private var preferOfflineFlag = true
+  private var tryOnDeviceApi = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
   private var lastPartial = ""
 
   fun start(preferOffline: Boolean = true) {
     stop(deliverAccumulated = false)
-    if (!SpeechRecognizer.isRecognitionAvailable(context)) {
-      onError("Speech recognition service is unavailable on this device.")
+    val onDeviceAvail = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+      SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
+    if (!onDeviceAvail && !SpeechRecognizer.isRecognitionAvailable(context)) {
+      onError("Voice recognition is not available on this device.")
       return
     }
     accumulatedChunks.clear()
     lastPartial = ""
     active = true
     preferOfflineFlag = preferOffline
+    tryOnDeviceApi = onDeviceAvail && preferOffline
     startSingleListenPass()
   }
 
@@ -142,7 +151,15 @@ class OfflineSpeechSession(
   private fun startSingleListenPass() {
     if (!active) return
     destroyRecognizer()
-    val sr = SpeechRecognizer.createSpeechRecognizer(context)
+    val sr = if (tryOnDeviceApi && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+      runCatching { SpeechRecognizer.createOnDeviceSpeechRecognizer(context) }
+        .getOrElse {
+          tryOnDeviceApi = false
+          SpeechRecognizer.createSpeechRecognizer(context)
+        }
+    } else {
+      SpeechRecognizer.createSpeechRecognizer(context)
+    }
     recognizer = sr
     sr.setRecognitionListener(object : RecognitionListener {
       override fun onReadyForSpeech(params: Bundle?) {}
@@ -153,16 +170,29 @@ class OfflineSpeechSession(
 
       override fun onError(error: Int) {
         if (!active) return
-        if (preferOfflineFlag && (error == SpeechRecognizer.ERROR_NETWORK ||
-            error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ||
-            error == SpeechRecognizer.ERROR_SERVER)
-        ) {
+        val isServiceOrOfflineIssue = error == SpeechRecognizer.ERROR_NETWORK ||
+          error == SpeechRecognizer.ERROR_SERVER ||
+          error == SpeechRecognizer.ERROR_SERVER_DISCONNECTED ||
+          error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED ||
+          error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE
+
+        if (isServiceOrOfflineIssue && (tryOnDeviceApi || preferOfflineFlag)) {
+          tryOnDeviceApi = false
           preferOfflineFlag = false
-          mainHandler.postDelayed({ startSingleListenPass() }, 120L)
+          mainHandler.postDelayed({ startSingleListenPass() }, 180L)
           return
         }
+
+        if (error == SpeechRecognizer.ERROR_SERVER_DISCONNECTED ||
+          error == SpeechRecognizer.ERROR_CLIENT
+        ) {
+          active = false
+          destroyRecognizer()
+          onRequestSystemVoiceSheet()
+          return
+        }
+
         if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
-          // Keep listening across silent pauses until user taps Done!
           if (lastPartial.isNotBlank()) {
             accumulatedChunks += lastPartial.trim()
             lastPartial = ""
@@ -171,11 +201,13 @@ class OfflineSpeechSession(
           mainHandler.postDelayed({ startSingleListenPass() }, 150L)
           return
         }
+
         active = false
         val msg = when (error) {
-          SpeechRecognizer.ERROR_AUDIO -> "Microphone audio error."
-          SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Microphone permission required."
-          else -> "Could not recognize speech (code $error)."
+          SpeechRecognizer.ERROR_AUDIO -> "Microphone couldn't capture audio. Please try again."
+          SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Microphone permission is required."
+          SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Voice service is busy. Tap to try again."
+          else -> "Voice recognition couldn't connect. Tap to try again."
         }
         onError(msg)
       }
@@ -215,13 +247,21 @@ class OfflineSpeechSession(
 
     val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
       putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+      putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
+      putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
       putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-      putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, preferOfflineFlag)
+      if (preferOfflineFlag) {
+        putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+      }
       putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
       putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 4500L)
       putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 3500L)
     }
-    sr.startListening(intent)
+    runCatching { sr.startListening(intent) }.onFailure {
+      active = false
+      destroyRecognizer()
+      onRequestSystemVoiceSheet()
+    }
   }
 }
 
@@ -234,24 +274,57 @@ fun VoiceQuickTaskDock(
 ) {
   val context = LocalContext.current
   var isListening by remember { mutableStateOf(false) }
-  var liveTranscript by remember { mutableStateOf("") }
   var errorText by remember { mutableStateOf<String?>(null) }
   var pendingReview by remember { mutableStateOf<ParsedVoiceReminder?>(null) }
+
+  fun handleFinalTranscript(text: String) {
+    isListening = false
+    errorText = null
+    val parsed = onParsedCommand(text)
+    if (parsed.title.isNotBlank() && parsed.hour12 != null && parsed.isPm != null) {
+      onSaveParsed(parsed)
+    } else {
+      pendingReview = parsed
+    }
+  }
+
+  val systemVoiceLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.StartActivityForResult()
+  ) { result ->
+    isListening = false
+    if (result.resultCode == Activity.RESULT_OK) {
+      val spoken = result.data
+        ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+        ?.firstOrNull()
+        .orEmpty()
+        .trim()
+      if (spoken.isNotBlank()) {
+        handleFinalTranscript(spoken)
+      } else {
+        errorText = "Didn't catch any speech. Tap to try again."
+      }
+    }
+  }
 
   val speechSession = remember {
     OfflineSpeechSession(
       context = context.applicationContext,
-      onTranscriptUpdate = { liveTranscript = it },
-      onFinalTranscript = { text ->
-        isListening = false
-        liveTranscript = ""
-        errorText = null
-        pendingReview = onParsedCommand(text)
-      },
+      onTranscriptUpdate = {},
+      onFinalTranscript = { text -> handleFinalTranscript(text) },
       onError = { err ->
         isListening = false
-        liveTranscript = ""
         errorText = err
+      },
+      onRequestSystemVoiceSheet = {
+        isListening = false
+        val fallbackIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+          putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+          putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
+          putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak task, time and repeat")
+        }
+        runCatching { systemVoiceLauncher.launch(fallbackIntent) }.onFailure {
+          errorText = "Voice input is unavailable on this device."
+        }
       },
     )
   }
@@ -272,7 +345,7 @@ fun VoiceQuickTaskDock(
     }
   }
 
-  fun toggleListening() {
+  fun startOrFinishListening() {
     if (isListening) {
       speechSession.finishAndAnalyze()
       return
@@ -283,7 +356,6 @@ fun VoiceQuickTaskDock(
     ) == PackageManager.PERMISSION_GRANTED
     if (hasMic) {
       errorText = null
-      liveTranscript = ""
       isListening = true
       speechSession.start(preferOffline = true)
     } else {
@@ -306,7 +378,9 @@ fun VoiceQuickTaskDock(
     cornerRadius = 22.dp,
     fillColor = Color(0xFF151519),
     elevation = 10.dp,
-    modifier = modifier.fillMaxWidth(),
+    modifier = modifier
+      .fillMaxWidth()
+      .clickable(enabled = !isListening) { startOrFinishListening() },
   ) {
     Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
       Row(
@@ -320,7 +394,7 @@ fun VoiceQuickTaskDock(
             .clip(CircleShape)
             .background(if (isListening) PureWhite else Color(0x26FFFFFF))
             .border(1.dp, GlassBorderBright, CircleShape)
-            .clickable { toggleListening() },
+            .clickable { startOrFinishListening() },
           contentAlignment = Alignment.Center,
         ) {
           Icon(
@@ -334,27 +408,48 @@ fun VoiceQuickTaskDock(
         Spacer(Modifier.width(12.dp))
 
         Column(modifier = Modifier.weight(1f)) {
-          Text(
-            text = if (isListening) "Listening freely... Tap check when done" else "Quick Voice Task",
-            color = PureWhite,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.SemiBold,
-          )
-          Text(
-            text = when {
-              isListening && liveTranscript.isNotBlank() -> "\"$liveTranscript\""
-              isListening -> "Speak naturally—pauses & self-corrections supported"
-              else -> "Speak freely in any order (tap mic to start)"
+          if (isListening) {
+            Text(
+              text = "Listening... Tap check when done",
+              color = PureWhite,
+              fontSize = 14.sp,
+              fontWeight = FontWeight.SemiBold,
+            )
+          } else {
+            Text(
+              text = "Quick Voice Task",
+              color = PureWhite,
+              fontSize = 14.sp,
+              fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+              text = "Speak freely in any order (tap mic to start)",
+              color = CoolSilver,
+              fontSize = 12.sp,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+        }
+
+        if (isListening) {
+          IconButton(
+            onClick = {
+              speechSession.stop(deliverAccumulated = false)
+              isListening = false
+              errorText = null
             },
-            color = CoolSilver,
-            fontSize = 12.sp,
-            maxLines = if (isListening) 3 else 1,
-            overflow = TextOverflow.Ellipsis,
-          )
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.Close,
+              contentDescription = "Cancel Voice Input",
+              tint = CoolSilver,
+            )
+          }
         }
       }
 
-      AnimatedVisibility(visible = errorText != null) {
+      AnimatedVisibility(visible = errorText != null && !isListening) {
         Text(
           text = errorText.orEmpty(),
           color = CoolSilver,

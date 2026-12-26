@@ -6,7 +6,7 @@
 
 **Monochrome Matte-Glass Reminder & Offline Voice Productivity App for Android**
 
-[![Download APK](https://img.shields.io/badge/Download_APK-v1.1.0-ffffff?style=for-the-badge&logo=android&logoColor=000000)](https://github.com/ex0skeleton/reminder/releases/latest/download/RemWiz-v1.1.0.apk)
+[![Download APK](https://img.shields.io/badge/Download_APK-v1.1.1-ffffff?style=for-the-badge&logo=android&logoColor=000000)](https://github.com/ex0skeleton/reminder/releases/latest/download/RemWiz-v1.1.1.apk)
 [![GitHub Releases](https://img.shields.io/github/v/release/ex0skeleton/reminder?style=for-the-badge&color=1f1f24&label=Latest%20Release)](https://github.com/ex0skeleton/reminder/releases)
 [![Total Downloads](https://img.shields.io/github/downloads/ex0skeleton/reminder/total?style=for-the-badge&color=1f1f24&label=Downloads)](https://github.com/ex0skeleton/reminder/releases)
 
@@ -18,7 +18,7 @@
 
 ## Install APK
 
-1. Download **`RemWiz-v1.1.0.apk`** from the **Download APK** button above (or [Releases](https://github.com/ex0skeleton/reminder/releases)).
+1. Download **`RemWiz-v1.1.1.apk`** from the **Download APK** button above (or [Releases](https://github.com/ex0skeleton/reminder/releases)).
 2. Open the `.apk` on your Android phone and allow **Install unknown apps** if prompted.
 3. Open **RemWiz → Settings** and enable **Notifications Permission** and **Unrestricted Battery**.
 
@@ -29,7 +29,7 @@
 * **Matte Frost Glass Monochrome UI:** Clean Black, Grey, and White palette with subtle upper-left ambient light, matte frosted cards, crisp borders, soft drop shadows, gliding `Active / Finished` tab pills, and 60fps spring transitions.
 * **Fluid Add Flow:** Tap **`+`** to spring-open the Add card (auto-focusing the title keyboard with a default time of `now + 15 minutes`); hardware Back prompts before discarding unsaved edits.
 * **Analog Clock + Mandatory AM/PM:** Circular interactive analog clock dial with radial tap indicator and explicit `AM` / `PM` selection (both start unselected and flash red if skipped).
-* **Custom Repeat & Missed-Alert Cards:** Select weekdays (`S–S`) or custom intervals (`Minute`, `Hour`, `Day`, `Week`, `Month`, `Year`) via scroll wheel or manual input. Active cards show live human countdowns and highlight missed reminders in subtle red with `Repeat` / `Done` pills.
+* **Custom Repeat & Missed-Alert Cards:** Select weekdays (`S to S`) or custom intervals (`Minute`, `Hour`, `Day`, `Week`, `Month`, `Year`) via scroll wheel or manual input. Active cards show live human countdowns and highlight missed reminders in subtle red with `Repeat` / `Done` pills.
 * **Heads-Up Notifications & Default Snooze:**
   * Pops out with Alarm-volume sound (`Default (Beep)` or any local audio file) and full multi-line notes, then retracts cleanly into the notification bar.
   * Optional **Default Snooze (10 minutes)** in Settings keeps re-alerting until `Done` or `Repeat` is pressed.

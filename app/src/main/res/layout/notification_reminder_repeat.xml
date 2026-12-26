@@ -10,21 +10,22 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:ellipsize="end"
-        android:maxLines="2"
+        android:maxLines="1"
         android:text="RemWiz Reminder"
         android:textColor="#FFFFFFFF"
-        android:textSize="15sp"
+        android:textSize="14sp"
         android:textStyle="bold" />
 
     <TextView
         android:id="@+id/notif_subtitle"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="2dp"
-        android:maxLines="2"
+        android:layout_marginTop="1dp"
+        android:ellipsize="end"
+        android:maxLines="1"
         android:text="Now"
         android:textColor="#FFB8B8C0"
-        android:textSize="12sp" />
+        android:textSize="11.5sp" />
 
     <TextView
         android:id="@+id/notif_note"
@@ -39,14 +40,14 @@
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="10dp"
+        android:layout_marginTop="6dp"
         android:gravity="center"
         android:orientation="horizontal">
 
         <Button
             android:id="@+id/notif_btn_done"
             android:layout_width="0dp"
-            android:layout_height="36dp"
+            android:layout_height="32dp"
             android:layout_marginEnd="8dp"
             android:layout_weight="1"
             android:background="@drawable/bg_btn_white"
@@ -54,13 +55,13 @@
             android:text="Done"
             android:textAllCaps="false"
             android:textColor="#FF050505"
-            android:textSize="13sp"
+            android:textSize="12.5sp"
             android:textStyle="bold" />
 
         <Button
             android:id="@+id/notif_btn_repeat"
             android:layout_width="0dp"
-            android:layout_height="36dp"
+            android:layout_height="32dp"
             android:layout_marginStart="8dp"
             android:layout_weight="1"
             android:background="@drawable/bg_btn_glass"
@@ -68,7 +69,7 @@
             android:text="Repeat"
             android:textAllCaps="false"
             android:textColor="#FFFFFFFF"
-            android:textSize="13sp"
+            android:textSize="12.5sp"
             android:textStyle="bold" />
     </LinearLayout>
 </LinearLayout>
