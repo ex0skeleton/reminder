@@ -63,8 +63,8 @@ fun LiquidGlassCard(
   shape: Shape = RoundedCornerShape(cornerRadius),
   elevation: Dp = 10.dp,
   isMissedAlert: Boolean = false,
-  fillColor: Color = if (isMissedAlert) Color(0xFF211315) else Color(0xFF151518),
-  borderColor: Color = if (isMissedAlert) Color(0x66EF5350) else Color(0x28FFFFFF),
+  fillColor: Color = if (isMissedAlert) Color(0xFF321418) else Color(0xFF151518),
+  borderColor: Color = if (isMissedAlert) Color(0x99EF5350) else Color(0x28FFFFFF),
   content: @Composable BoxScope.() -> Unit,
 ) {
   Box(

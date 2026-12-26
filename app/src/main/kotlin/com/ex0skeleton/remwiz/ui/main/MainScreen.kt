@@ -53,6 +53,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -71,6 +72,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ex0skeleton.remwiz.R
 import com.ex0skeleton.remwiz.data.model.ReminderEntity
@@ -112,10 +116,20 @@ fun RemWizRootScreen(viewModel: MainScreenViewModel) {
     currentTab = RemWizTab.ACTIVE
   }
 
+  val lifecycleOwner = LocalLifecycleOwner.current
   var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+  DisposableEffect(lifecycleOwner) {
+    val observer = LifecycleEventObserver { _, event ->
+      if (event == Lifecycle.Event.ON_RESUME) {
+        nowMillis = System.currentTimeMillis()
+      }
+    }
+    lifecycleOwner.lifecycle.addObserver(observer)
+    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+  }
   LaunchedEffect(Unit) {
     while (true) {
-      delay(15_000L)
+      delay(5_000L)
       nowMillis = System.currentTimeMillis()
     }
   }

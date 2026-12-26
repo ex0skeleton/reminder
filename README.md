@@ -6,7 +6,7 @@
 
 **Monochrome Matte-Glass Reminder & Offline Voice Productivity App for Android**
 
-[![Download APK](https://img.shields.io/badge/Download_APK-v1.1.2-ffffff?style=for-the-badge&logo=android&logoColor=000000)](https://github.com/ex0skeleton/reminder/releases/latest/download/RemWiz-v1.1.2.apk)
+[![Download APK](https://img.shields.io/badge/Download_APK-v1.1.3-ffffff?style=for-the-badge&logo=android&logoColor=000000)](https://github.com/ex0skeleton/reminder/releases/latest/download/RemWiz-v1.1.3.apk)
 [![GitHub Releases](https://img.shields.io/github/v/release/ex0skeleton/reminder?style=for-the-badge&color=1f1f24&label=Latest%20Release)](https://github.com/ex0skeleton/reminder/releases)
 [![Total Downloads](https://img.shields.io/github/downloads/ex0skeleton/reminder/total?style=for-the-badge&color=1f1f24&label=Downloads)](https://github.com/ex0skeleton/reminder/releases)
 
@@ -18,7 +18,7 @@
 
 ## Install APK
 
-1. Download **`RemWiz-v1.1.2.apk`** from the **Download APK** button above (or [Releases](https://github.com/ex0skeleton/reminder/releases)).
+1. Download **`RemWiz-v1.1.3.apk`** from the **Download APK** button above (or [Releases](https://github.com/ex0skeleton/reminder/releases)).
 2. Open the `.apk` on your Android phone and allow **Install unknown apps** if prompted.
 3. Open **RemWiz → Settings** and enable **Notifications Permission** and **Unrestricted Battery**.
 
