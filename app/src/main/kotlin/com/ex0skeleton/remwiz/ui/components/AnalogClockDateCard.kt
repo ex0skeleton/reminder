@@ -1,9 +1,11 @@
 package com.ex0skeleton.remwiz.ui.components
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -68,7 +70,7 @@ import com.ex0skeleton.remwiz.ui.theme.MutedGrey
 import com.ex0skeleton.remwiz.ui.theme.ObsidianBlack
 import com.ex0skeleton.remwiz.ui.theme.PureWhite
 import com.ex0skeleton.remwiz.ui.theme.SoftWhite
-import dev.chrisbanes.haze.HazeState
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.YearMonth
@@ -88,7 +90,6 @@ fun TimeAndDatePickerDialog(
   initialHour12: Int,
   initialMinute: Int,
   initialIsPm: Boolean?,
-  hazeState: HazeState?,
   onDismiss: () -> Unit,
   onConfirm: (date: LocalDate, hour12: Int, minute: Int, isPm: Boolean) -> Unit,
 ) {
@@ -96,10 +97,10 @@ fun TimeAndDatePickerDialog(
   var displayedMonth by remember { mutableStateOf(YearMonth.from(initialDate)) }
   var hour12 by remember { mutableIntStateOf(initialHour12.coerceIn(1, 12)) }
   var minute by remember { mutableIntStateOf(initialMinute.coerceIn(0, 59)) }
-  // Intentionally starts null if not previously chosen so user MUST select AM or PM
   var isPm by remember { mutableStateOf(initialIsPm) }
   var dialMode by remember { mutableStateOf(ClockDialMode.HOUR) }
   var showAmPmWarning by remember { mutableStateOf(false) }
+  var flashAmPmRed by remember { mutableStateOf(false) }
 
   val amPmShake = remember { Animatable(0f) }
   val scope = rememberCoroutineScope()
@@ -109,9 +110,8 @@ fun TimeAndDatePickerDialog(
     properties = DialogProperties(usePlatformDefaultWidth = false),
   ) {
     LiquidGlassCard(
-      hazeState = hazeState,
       cornerRadius = 28.dp,
-      surfaceAlpha = 0.88f,
+      fillColor = Color(0xFF141417),
       modifier = Modifier
         .fillMaxWidth()
         .padding(horizontal = 16.dp, vertical = 20.dp),
@@ -141,7 +141,6 @@ fun TimeAndDatePickerDialog(
 
         Spacer(Modifier.height(10.dp))
 
-        // Digital Time Readout + Mandatory AM / PM Selector beside it
         Row(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.Center,
@@ -167,7 +166,6 @@ fun TimeAndDatePickerDialog(
 
           Spacer(Modifier.width(14.dp))
 
-          // AM / PM options beside the time number — greyed out until user picks one
           Column(
             modifier = Modifier.graphicsLayer { translationX = amPmShake.value },
             verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -176,18 +174,22 @@ fun TimeAndDatePickerDialog(
               label = "AM",
               selected = isPm == false,
               unselectedAtAll = isPm == null,
+              flashRed = flashAmPmRed,
               onClick = {
                 isPm = false
                 showAmPmWarning = false
+                flashAmPmRed = false
               },
             )
             AmPmPill(
               label = "PM",
               selected = isPm == true,
               unselectedAtAll = isPm == null,
+              flashRed = flashAmPmRed,
               onClick = {
                 isPm = true
                 showAmPmWarning = false
+                flashAmPmRed = false
               },
             )
           }
@@ -197,7 +199,7 @@ fun TimeAndDatePickerDialog(
           Spacer(Modifier.height(6.dp))
           Text(
             text = if (showAmPmWarning) "Please choose AM or PM to continue" else "Tap AM or PM (required)",
-            color = if (showAmPmWarning) PureWhite else CoolSilver,
+            color = if (showAmPmWarning) Color(0xFFFF6B6B) else CoolSilver,
             fontSize = 12.sp,
             fontWeight = if (showAmPmWarning) FontWeight.SemiBold else FontWeight.Normal,
           )
@@ -205,7 +207,6 @@ fun TimeAndDatePickerDialog(
 
         Spacer(Modifier.height(14.dp))
 
-        // Interactive Circular Analog Clock with Hand
         AnalogClockDial(
           mode = dialMode,
           hour12 = hour12,
@@ -219,7 +220,6 @@ fun TimeAndDatePickerDialog(
 
         Spacer(Modifier.height(18.dp))
 
-        // Date Section inside the same Time & Date Card
         Row(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.SpaceBetween,
@@ -288,16 +288,20 @@ fun TimeAndDatePickerDialog(
             if (chosenPm == null) {
               showAmPmWarning = true
               scope.launch {
+                flashAmPmRed = true
                 amPmShake.snapTo(0f)
                 amPmShake.animateTo(14f, spring(stiffness = Spring.StiffnessHigh))
                 amPmShake.animateTo(-14f, spring(stiffness = Spring.StiffnessHigh))
+                amPmShake.animateTo(8f, spring(stiffness = Spring.StiffnessHigh))
                 amPmShake.animateTo(0f, spring(dampingRatio = Spring.DampingRatioMediumBouncy))
+                delay(450L)
+                flashAmPmRed = false
               }
             } else {
               onConfirm(selectedDate, hour12, minute, chosenPm)
             }
           },
-          shape = RoundedCornerShape(16.dp),
+          shape = RoundedCornerShape(50),
           colors = ButtonDefaults.buttonColors(
             containerColor = if (isPm != null) PureWhite else Color(0xFF2D2D34),
             contentColor = if (isPm != null) ObsidianBlack else CoolSilver,
@@ -308,6 +312,7 @@ fun TimeAndDatePickerDialog(
         ) {
           Text(
             text = if (isPm != null) "Confirm Time & Date" else "Select AM / PM First",
+            color = if (isPm != null) ObsidianBlack else CoolSilver,
             fontWeight = FontWeight.Bold,
             fontSize = 14.sp,
           )
@@ -326,7 +331,7 @@ private fun TimeSegmentChip(
   Box(
     modifier = Modifier
       .clip(RoundedCornerShape(14.dp))
-      .background(if (selected) Color(0x30FFFFFF) else Color(0x12FFFFFF))
+      .background(if (selected) Color(0x2EFFFFFF) else Color(0x12FFFFFF))
       .border(
         width = 1.dp,
         color = if (selected) PureWhite else GlassBorderSubtle,
@@ -350,26 +355,36 @@ private fun AmPmPill(
   label: String,
   selected: Boolean,
   unselectedAtAll: Boolean,
+  flashRed: Boolean,
   onClick: () -> Unit,
 ) {
-  val bg = when {
+  val targetBg = when {
+    flashRed -> Color(0x70E53935)
     selected -> PureWhite
     unselectedAtAll -> Color(0xFF202026)
     else -> Color(0x14FFFFFF)
   }
+  val targetBorder = when {
+    flashRed -> Color(0xFFFF5252)
+    selected -> PureWhite
+    else -> GlassBorderSubtle
+  }
+  val bg by animateColorAsState(targetValue = targetBg, animationSpec = tween(160), label = "ampm_bg")
+  val border by animateColorAsState(targetValue = targetBorder, animationSpec = tween(160), label = "ampm_border")
+
   val textColor = when {
+    flashRed -> PureWhite
     selected -> ObsidianBlack
     unselectedAtAll -> MutedGrey
     else -> CoolSilver
   }
-  val borderColor = if (selected) PureWhite else GlassBorderSubtle
 
   Box(
     modifier = Modifier
-      .width(58.dp)
-      .clip(RoundedCornerShape(10.dp))
+      .width(60.dp)
+      .clip(RoundedCornerShape(50))
       .background(bg)
-      .border(1.dp, borderColor, RoundedCornerShape(10.dp))
+      .border(1.dp, border, RoundedCornerShape(50))
       .clickable(onClick = onClick)
       .padding(vertical = 6.dp),
     contentAlignment = Alignment.Center,
@@ -448,7 +463,6 @@ private fun AnalogClockDial(
       val outerRadius = size.minDimension / 2f
       val labelRadius = outerRadius - 28.dp.toPx()
 
-      // Subtle inner tick ring
       drawCircle(
         color = Color(0x1CFFFFFF),
         radius = outerRadius - 8.dp.toPx(),
@@ -456,7 +470,6 @@ private fun AnalogClockDial(
         style = Stroke(width = 1.dp.toPx()),
       )
 
-      // Hand vector
       val rad = (animatedAngle - 90f) * (PI / 180.0)
       val tip = Offset(
         x = center.x + (labelRadius * cos(rad)).toFloat(),
@@ -481,7 +494,6 @@ private fun AnalogClockDial(
         center = center,
       )
 
-      // Labels around the dial
       val count = 12
       for (i in 0 until count) {
         val number = if (mode == ClockDialMode.HOUR) {
@@ -528,11 +540,11 @@ private fun QuickDateChip(
 ) {
   Box(
     modifier = Modifier
-      .clip(RoundedCornerShape(12.dp))
+      .clip(RoundedCornerShape(50))
       .background(if (selected) PureWhite else Color(0x16FFFFFF))
-      .border(1.dp, if (selected) PureWhite else GlassBorderSubtle, RoundedCornerShape(12.dp))
+      .border(1.dp, if (selected) PureWhite else GlassBorderSubtle, RoundedCornerShape(50))
       .clickable(onClick = onClick)
-      .padding(horizontal = 12.dp, vertical = 6.dp),
+      .padding(horizontal = 14.dp, vertical = 7.dp),
   ) {
     Text(
       text = label,
@@ -551,7 +563,7 @@ private fun MonochromeCalendarGrid(
 ) {
   val today = LocalDate.now()
   val firstDay = month.atDay(1)
-  val leadingBlanks = (firstDay.dayOfWeek.value % 7) // Sun=0..Sat=6
+  val leadingBlanks = (firstDay.dayOfWeek.value % 7)
   val daysInMonth = month.lengthOfMonth()
   val totalCells = leadingBlanks + daysInMonth
   val rows = (totalCells + 6) / 7

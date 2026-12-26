@@ -21,11 +21,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -43,6 +42,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -120,29 +120,29 @@ private fun QuickVoiceCaptureScreen(
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
   var isListening by remember { mutableStateOf(false) }
-  var partialText by remember { mutableStateOf("") }
+  var liveTranscript by remember { mutableStateOf("") }
   var errorText by remember { mutableStateOf<String?>(null) }
   var parsedResult by remember { mutableStateOf<ParsedVoiceReminder?>(null) }
 
   val speechSession = remember {
     OfflineSpeechSession(
       context = context.applicationContext,
-      onPartial = { partialText = it },
-      onFinal = { text ->
+      onTranscriptUpdate = { liveTranscript = it },
+      onFinalTranscript = { text ->
         isListening = false
-        partialText = ""
+        liveTranscript = ""
         parsedResult = onParse(text)
       },
       onError = { err ->
         isListening = false
-        partialText = ""
+        liveTranscript = ""
         errorText = err
       },
     )
   }
 
   DisposableEffect(Unit) {
-    onDispose { speechSession.stop() }
+    onDispose { speechSession.stop(deliverAccumulated = false) }
   }
 
   val permissionLauncher = rememberLauncherForActivityResult(
@@ -180,9 +180,8 @@ private fun QuickVoiceCaptureScreen(
   ) {
     if (parsedResult == null) {
       LiquidGlassCard(
-        hazeState = null,
         cornerRadius = 28.dp,
-        surfaceAlpha = 0.92f,
+        fillColor = Color(0xFF141417),
         modifier = Modifier
           .fillMaxWidth()
           .clickable(enabled = false) {},
@@ -217,10 +216,10 @@ private fun QuickVoiceCaptureScreen(
               .border(1.5.dp, GlassBorderBright, CircleShape)
               .clickable {
                 if (isListening) {
-                  speechSession.stop()
-                  isListening = false
+                  speechSession.finishAndAnalyze()
                 } else {
                   errorText = null
+                  liveTranscript = ""
                   isListening = true
                   speechSession.start(preferOffline = true)
                 }
@@ -228,7 +227,7 @@ private fun QuickVoiceCaptureScreen(
             contentAlignment = Alignment.Center,
           ) {
             Icon(
-              imageVector = if (isListening) Icons.Rounded.Stop else Icons.Rounded.Mic,
+              imageVector = if (isListening) Icons.Rounded.Check else Icons.Rounded.Mic,
               contentDescription = "Voice Mic",
               tint = if (isListening) ObsidianBlack else PureWhite,
               modifier = Modifier.size(32.dp),
@@ -239,28 +238,23 @@ private fun QuickVoiceCaptureScreen(
 
           Text(
             text = when {
-              isListening && partialText.isNotBlank() -> "\"$partialText\""
-              isListening -> "Listening offline... Speak task, time & repeat"
+              isListening && liveTranscript.isNotBlank() -> "\"$liveTranscript\"\n\nTap checkmark when done speaking"
+              isListening -> "Listening freely... Speak task, time & repeat, then tap checkmark"
               errorText != null -> errorText!!
               else -> "Tap mic to speak your reminder"
             },
             color = CoolSilver,
             fontSize = 13.sp,
+            textAlign = TextAlign.Center,
           )
         }
       }
     } else {
       VoiceReviewDialog(
         parsed = parsedResult!!,
-        hazeState = null,
         onDismiss = onClose,
-        onEditFull = {
-          // If user wants full editor from widget, save or open main app
-          scope.launch { onClose() }
-        },
-        onSave = { confirmed ->
-          onSave(confirmed, onClose)
-        },
+        onEditFull = { scope.launch { onClose() } },
+        onSave = { confirmed -> onSave(confirmed, onClose) },
       )
     }
   }

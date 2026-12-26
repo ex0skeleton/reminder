@@ -8,6 +8,7 @@ import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.TextStyle
 import java.util.Locale
+import kotlin.math.abs
 
 object RecurrenceEngine {
 
@@ -37,7 +38,6 @@ object RecurrenceEngine {
         val anchor = Instant.ofEpochMilli(fromMillis).atZone(zoneId)
         val now = Instant.ofEpochMilli(nowMillis).atZone(zoneId)
         var candidate = anchor.plusDays(1)
-        // If the anchor itself was far in the past, fast-forward to around today while keeping the time of day.
         if (candidate.toInstant().toEpochMilli() <= nowMillis) {
           candidate = now.withHour(anchor.hour).withMinute(anchor.minute).withSecond(0).withNano(0)
           if (candidate.toInstant().toEpochMilli() <= nowMillis) {
@@ -124,5 +124,42 @@ object RecurrenceEngine {
       minutes > 0 -> "In ${minutes}m"
       else -> "In < 1m"
     }
+  }
+
+  /**
+   * Main card human-readable status message:
+   * - Future: "You will be reminded in X minutes" (or hours/days)
+   * - Past:   "You have been reminded X minutes ago"
+   */
+  fun formatReminderStatusLine(targetMillis: Long, nowMillis: Long): String {
+    val diff = targetMillis - nowMillis
+    val absMinutes = abs(diff) / 60_000L
+    val durationText = formatHumanDuration(absMinutes)
+    return if (diff >= 0L) {
+      if (absMinutes < 1L) {
+        "You will be reminded in less than a minute"
+      } else {
+        "You will be reminded in $durationText"
+      }
+    } else {
+      if (absMinutes < 1L) {
+        "You have been reminded just now"
+      } else {
+        "You have been reminded $durationText ago"
+      }
+    }
+  }
+
+  private fun formatHumanDuration(totalMinutes: Long): String {
+    val days = totalMinutes / (24 * 60)
+    val hours = (totalMinutes % (24 * 60)) / 60
+    val minutes = totalMinutes % 60
+    val parts = mutableListOf<String>()
+    if (days > 0) parts += if (days == 1L) "1 day" else "$days days"
+    if (hours > 0) parts += if (hours == 1L) "1 hour" else "$hours hours"
+    if (minutes > 0 && days == 0L) {
+      parts += if (minutes == 1L) "1 minute" else "$minutes minutes"
+    }
+    return if (parts.isEmpty()) "0 minutes" else parts.joinToString(" ")
   }
 }

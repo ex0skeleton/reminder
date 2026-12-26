@@ -3,15 +3,23 @@ package com.ex0skeleton.remwiz.ui.components
 import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode as AnimRepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -59,13 +67,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import com.ex0skeleton.remwiz.data.model.ReminderEntity
 import com.ex0skeleton.remwiz.data.model.RepeatMode
 import com.ex0skeleton.remwiz.data.model.RepeatUnit
@@ -78,7 +90,6 @@ import com.ex0skeleton.remwiz.ui.theme.MutedGrey
 import com.ex0skeleton.remwiz.ui.theme.ObsidianBlack
 import com.ex0skeleton.remwiz.ui.theme.PureWhite
 import com.ex0skeleton.remwiz.ui.theme.SoftWhite
-import dev.chrisbanes.haze.HazeState
 import kotlinx.coroutines.delay
 import java.time.DayOfWeek
 import java.time.Instant
@@ -95,7 +106,7 @@ data class ReminderDraft(
   val date: LocalDate = LocalDate.now(),
   val hour12: Int = 9,
   val minute: Int = 0,
-  val isPm: Boolean? = null, // User MUST select AM or PM when time hasn't been explicitly confirmed
+  val isPm: Boolean? = null,
   val timeConfigured: Boolean = false,
   val repeatMode: RepeatMode = RepeatMode.NONE,
   val weekDaysMask: Int = 0,
@@ -110,11 +121,12 @@ data class ReminderDraft(
 @Composable
 fun AddReminderCardOverlay(
   initialDraft: ReminderDraft,
-  hazeState: HazeState?,
   onCancel: () -> Unit,
   onSave: (ReminderEntity) -> Unit,
 ) {
   val context = LocalContext.current
+  val keyboardController = LocalSoftwareKeyboardController.current
+  val titleFocusRequester = remember { FocusRequester() }
 
   var title by remember(initialDraft) { mutableStateOf(initialDraft.title) }
   var note by remember(initialDraft) { mutableStateOf(initialDraft.note) }
@@ -139,9 +151,25 @@ fun AddReminderCardOverlay(
   var showCustomRepeatDialog by remember { mutableStateOf(false) }
   var showSnoozeDialog by remember { mutableStateOf(false) }
   var showSoundMenu by remember { mutableStateOf(false) }
+  var showDiscardConfirm by remember { mutableStateOf(false) }
   var validationError by remember { mutableStateOf<String?>(null) }
 
-  // Live ticker for "how much time is left before the reminder"
+  // Intercept hardware Back inside the Add/Edit card to confirm exiting without saving
+  BackHandler(enabled = !showClockDialog && !showCustomRepeatDialog && !showSnoozeDialog) {
+    showDiscardConfirm = true
+  }
+
+  // Smoothly focus "What needs to be done?" and open keyboard when adding a new task
+  LaunchedEffect(initialDraft.editingId) {
+    if (initialDraft.editingId == 0L && initialDraft.title.isBlank()) {
+      delay(180L)
+      runCatching {
+        titleFocusRequester.requestFocus()
+        keyboardController?.show()
+      }
+    }
+  }
+
   var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
   LaunchedEffect(Unit) {
     while (true) {
@@ -186,10 +214,9 @@ fun AddReminderCardOverlay(
     contentAlignment = Alignment.Center,
   ) {
     LiquidGlassCard(
-      hazeState = hazeState,
       cornerRadius = 30.dp,
-      surfaceAlpha = 0.88f,
-      elevation = 24.dp,
+      fillColor = Color(0xFF141417),
+      elevation = 20.dp,
       modifier = Modifier.fillMaxWidth(),
     ) {
       Column(
@@ -198,7 +225,6 @@ fun AddReminderCardOverlay(
           .verticalScroll(rememberScrollState())
           .padding(20.dp),
       ) {
-        // Header row
         Row(
           modifier = Modifier.fillMaxWidth(),
           horizontalArrangement = Arrangement.SpaceBetween,
@@ -210,14 +236,13 @@ fun AddReminderCardOverlay(
             fontSize = 20.sp,
             fontWeight = FontWeight.Bold,
           )
-          IconButton(onClick = onCancel) {
+          IconButton(onClick = { showDiscardConfirm = true }) {
             Icon(Icons.Rounded.Close, contentDescription = "Close", tint = CoolSilver)
           }
         }
 
         Spacer(Modifier.height(10.dp))
 
-        // Task Name Field
         OutlinedTextField(
           value = title,
           onValueChange = {
@@ -228,41 +253,33 @@ fun AddReminderCardOverlay(
           singleLine = true,
           shape = RoundedCornerShape(18.dp),
           colors = OutlinedTextFieldDefaults.colors(
-            focusedContainerColor = Color(0x16FFFFFF),
-            unfocusedContainerColor = Color(0x10FFFFFF),
+            focusedContainerColor = Color(0xFF1D1D22),
+            unfocusedContainerColor = Color(0xFF18181C),
             focusedBorderColor = PureWhite,
             unfocusedBorderColor = GlassBorderSubtle,
             focusedTextColor = PureWhite,
             unfocusedTextColor = PureWhite,
             cursorColor = PureWhite,
           ),
-          modifier = Modifier.fillMaxWidth(),
+          modifier = Modifier
+            .fillMaxWidth()
+            .focusRequester(titleFocusRequester),
         )
 
         Spacer(Modifier.height(18.dp))
 
-        // Circular Clock Button inside a Circular Glass Card
+        // Clean Clock Icon with transparent interior + outward radial flash until time is picked
         Column(
           modifier = Modifier.fillMaxWidth(),
           horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-          Box(
-            modifier = Modifier
-              .size(86.dp)
-              .shadow(14.dp, CircleShape)
-              .clip(CircleShape)
-              .background(Color(0x22FFFFFF))
-              .border(1.5.dp, GlassBorderBright, CircleShape)
-              .clickable { showClockDialog = true },
-            contentAlignment = Alignment.Center,
-          ) {
-            Icon(
-              imageVector = Icons.Rounded.AccessTime,
-              contentDescription = "Pick Time and Date",
-              tint = PureWhite,
-              modifier = Modifier.size(38.dp),
-            )
-          }
+          RadialFlashClockButton(
+            shouldFlash = !timeConfigured || isPm == null,
+            onClick = {
+              keyboardController?.hide()
+              showClockDialog = true
+            },
+          )
           Spacer(Modifier.height(8.dp))
           Text(
             text = if (timeConfigured && isPm != null) {
@@ -275,7 +292,7 @@ fun AddReminderCardOverlay(
           )
         }
 
-        // Final Review Summary Card (shown clearly once Time & Date are set)
+        // Final Review Summary Card
         AnimatedVisibility(
           visible = computedTriggerMillis != null,
           enter = fadeIn() + expandVertically(spring(dampingRatio = Spring.DampingRatioMediumBouncy)),
@@ -285,49 +302,35 @@ fun AddReminderCardOverlay(
             val zdt = Instant.ofEpochMilli(triggerMs).atZone(ZoneId.systemDefault())
             val formattedTime = zdt.format(DateTimeFormatter.ofPattern("h:mm a"))
             val formattedDate = zdt.format(DateTimeFormatter.ofPattern("EEE, MMM d, yyyy"))
-            val remaining = RecurrenceEngine.formatTimeRemaining(triggerMs, nowMillis)
+            val statusLine = RecurrenceEngine.formatReminderStatusLine(triggerMs, nowMillis)
 
             LiquidGlassCard(
-              hazeState = null,
               cornerRadius = 20.dp,
-              elevation = 8.dp,
+              fillColor = Color(0xFF1B1B20),
+              elevation = 6.dp,
               modifier = Modifier
                 .fillMaxWidth()
                 .padding(top = 16.dp),
             ) {
               Column(modifier = Modifier.padding(16.dp)) {
-                Row(
-                  modifier = Modifier.fillMaxWidth(),
-                  horizontalArrangement = Arrangement.SpaceBetween,
-                  verticalAlignment = Alignment.CenterVertically,
-                ) {
-                  Column {
-                    Text(
-                      text = formattedTime,
-                      color = PureWhite,
-                      fontSize = 24.sp,
-                      fontWeight = FontWeight.Bold,
-                    )
-                    Text(
-                      text = formattedDate,
-                      color = CoolSilver,
-                      fontSize = 13.sp,
-                    )
-                  }
-                  Box(
-                    modifier = Modifier
-                      .clip(RoundedCornerShape(12.dp))
-                      .background(PureWhite)
-                      .padding(horizontal = 12.dp, vertical = 6.dp),
-                  ) {
-                    Text(
-                      text = remaining,
-                      color = ObsidianBlack,
-                      fontSize = 12.sp,
-                      fontWeight = FontWeight.Bold,
-                    )
-                  }
-                }
+                Text(
+                  text = formattedTime,
+                  color = PureWhite,
+                  fontSize = 24.sp,
+                  fontWeight = FontWeight.Bold,
+                )
+                Text(
+                  text = formattedDate,
+                  color = CoolSilver,
+                  fontSize = 13.sp,
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                  text = statusLine,
+                  color = SoftWhite,
+                  fontSize = 12.sp,
+                  fontWeight = FontWeight.Medium,
+                )
               }
             }
           }
@@ -337,9 +340,9 @@ fun AddReminderCardOverlay(
 
         // Alarm Tone Row
         LiquidGlassCard(
-          hazeState = null,
           cornerRadius = 18.dp,
-          elevation = 6.dp,
+          fillColor = Color(0xFF1A1A1E),
+          elevation = 4.dp,
           modifier = Modifier
             .fillMaxWidth()
             .clickable { showSoundMenu = !showSoundMenu },
@@ -384,10 +387,14 @@ fun AddReminderCardOverlay(
                     containerColor = if (soundUri == null) PureWhite else Color(0x22FFFFFF),
                     contentColor = if (soundUri == null) ObsidianBlack else PureWhite,
                   ),
-                  shape = RoundedCornerShape(12.dp),
+                  shape = RoundedCornerShape(50),
                   modifier = Modifier.weight(1f),
                 ) {
-                  Text("Default (Beep)", fontSize = 12.sp)
+                  Text(
+                    text = "Default (Beep)",
+                    color = if (soundUri == null) ObsidianBlack else PureWhite,
+                    fontSize = 12.sp,
+                  )
                 }
                 Button(
                   onClick = { pickAudioLauncher.launch(arrayOf("audio/*")) },
@@ -395,10 +402,14 @@ fun AddReminderCardOverlay(
                     containerColor = if (soundUri != null) PureWhite else Color(0x22FFFFFF),
                     contentColor = if (soundUri != null) ObsidianBlack else PureWhite,
                   ),
-                  shape = RoundedCornerShape(12.dp),
+                  shape = RoundedCornerShape(50),
                   modifier = Modifier.weight(1f),
                 ) {
-                  Text("Local Sound", fontSize = 12.sp)
+                  Text(
+                    text = "Local Sound",
+                    color = if (soundUri != null) ObsidianBlack else PureWhite,
+                    fontSize = 12.sp,
+                  )
                 }
               }
             }
@@ -409,18 +420,14 @@ fun AddReminderCardOverlay(
 
         // Snooze Row (OFF by default; turning ON prompts user to set snooze time)
         LiquidGlassCard(
-          hazeState = null,
           cornerRadius = 18.dp,
-          elevation = 6.dp,
+          fillColor = Color(0xFF1A1A1E),
+          elevation = 4.dp,
           modifier = Modifier
             .fillMaxWidth()
             .clickable {
-              if (snoozeEnabled) {
-                showSnoozeDialog = true
-              } else {
-                snoozeEnabled = true
-                showSnoozeDialog = true
-              }
+              snoozeEnabled = true
+              showSnoozeDialog = true
             },
         ) {
           Row(
@@ -436,7 +443,7 @@ fun AddReminderCardOverlay(
               Column {
                 Text("Snooze", color = SoftWhite, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                 Text(
-                  text = if (snoozeEnabled) "Every $snoozeMinutes mins when swiped up" else "Off (10m swipe-up re-alert)",
+                  text = if (snoozeEnabled) "Re-alerts every $snoozeMinutes mins" else "Off",
                   color = CoolSilver,
                   fontSize = 12.sp,
                 )
@@ -462,11 +469,11 @@ fun AddReminderCardOverlay(
 
         Spacer(Modifier.height(10.dp))
 
-        // Repeat Section: All 7 Weekdays + Custom Repeat Button + Live Summary Sentence
+        // Repeat Section
         LiquidGlassCard(
-          hazeState = null,
           cornerRadius = 18.dp,
-          elevation = 6.dp,
+          fillColor = Color(0xFF1A1A1E),
+          elevation = 4.dp,
           modifier = Modifier.fillMaxWidth(),
         ) {
           Column(modifier = Modifier.padding(14.dp)) {
@@ -489,7 +496,6 @@ fun AddReminderCardOverlay(
 
             Spacer(Modifier.height(8.dp))
 
-            // 7 Weekdays row
             val daysOrder = listOf(
               DayOfWeek.SUNDAY to "S",
               DayOfWeek.MONDAY to "M",
@@ -575,12 +581,12 @@ fun AddReminderCardOverlay(
 
         Spacer(Modifier.height(10.dp))
 
-        // Optional Note Button + Collapsible Field
+        // Optional Note Button + Field
         Row(
           modifier = Modifier
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(50))
             .clickable { showNoteField = !showNoteField }
-            .padding(vertical = 6.dp, horizontal = 4.dp),
+            .padding(vertical = 6.dp, horizontal = 6.dp),
           verticalAlignment = Alignment.CenterVertically,
         ) {
           Icon(Icons.Rounded.EditNote, contentDescription = null, tint = CoolSilver)
@@ -599,11 +605,11 @@ fun AddReminderCardOverlay(
             onValueChange = { note = it },
             placeholder = { Text("Extra details or checklist...", color = MutedGrey) },
             minLines = 2,
-            maxLines = 4,
+            maxLines = 5,
             shape = RoundedCornerShape(16.dp),
             colors = OutlinedTextFieldDefaults.colors(
-              focusedContainerColor = Color(0x16FFFFFF),
-              unfocusedContainerColor = Color(0x10FFFFFF),
+              focusedContainerColor = Color(0xFF1D1D22),
+              unfocusedContainerColor = Color(0xFF18181C),
               focusedBorderColor = PureWhite,
               unfocusedBorderColor = GlassBorderSubtle,
               focusedTextColor = PureWhite,
@@ -620,7 +626,7 @@ fun AddReminderCardOverlay(
           Spacer(Modifier.height(8.dp))
           Text(
             text = validationError!!,
-            color = PureWhite,
+            color = Color(0xFFFF8A80),
             fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
           )
@@ -628,7 +634,7 @@ fun AddReminderCardOverlay(
 
         Spacer(Modifier.height(18.dp))
 
-        // Save Button -> animates back to main screen once saved
+        // Round-sided Save button with crisp ObsidianBlack text
         Button(
           onClick = {
             val trimmedTitle = title.trim()
@@ -642,6 +648,7 @@ fun AddReminderCardOverlay(
                 showClockDialog = true
               }
               else -> {
+                keyboardController?.hide()
                 onSave(
                   ReminderEntity(
                     id = initialDraft.editingId,
@@ -662,7 +669,7 @@ fun AddReminderCardOverlay(
               }
             }
           },
-          shape = RoundedCornerShape(18.dp),
+          shape = RoundedCornerShape(50),
           colors = ButtonDefaults.buttonColors(
             containerColor = PureWhite,
             contentColor = ObsidianBlack,
@@ -673,6 +680,7 @@ fun AddReminderCardOverlay(
         ) {
           Text(
             text = "Save Reminder",
+            color = ObsidianBlack,
             fontSize = 15.sp,
             fontWeight = FontWeight.Bold,
           )
@@ -687,7 +695,6 @@ fun AddReminderCardOverlay(
       initialHour12 = hour12,
       initialMinute = minute,
       initialIsPm = isPm,
-      hazeState = hazeState,
       onDismiss = { showClockDialog = false },
       onConfirm = { date, h12, min, pm ->
         selectedDate = date
@@ -705,7 +712,6 @@ fun AddReminderCardOverlay(
     CustomRepeatDialog(
       initialValue = customValue,
       initialUnit = customUnit,
-      hazeState = hazeState,
       onDismiss = { showCustomRepeatDialog = false },
       onConfirm = { value, unit ->
         customValue = value
@@ -718,8 +724,9 @@ fun AddReminderCardOverlay(
 
   if (showSnoozeDialog) {
     SnoozeDurationDialog(
+      title = "Set Snooze Time",
+      subtitle = "Choose how often this reminder should re-alert when Snooze is ON.",
       initialMinutes = snoozeMinutes,
-      hazeState = hazeState,
       onDismiss = { showSnoozeDialog = false },
       onConfirm = { mins ->
         snoozeMinutes = mins
@@ -727,6 +734,116 @@ fun AddReminderCardOverlay(
         showSnoozeDialog = false
       },
     )
+  }
+
+  if (showDiscardConfirm) {
+    Dialog(onDismissRequest = { showDiscardConfirm = false }) {
+      LiquidGlassCard(
+        cornerRadius = 24.dp,
+        fillColor = Color(0xFF16161A),
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        Column(modifier = Modifier.padding(20.dp)) {
+          Text(
+            text = "Exit without saving?",
+            color = PureWhite,
+            fontSize = 18.sp,
+            fontWeight = FontWeight.Bold,
+          )
+          Spacer(Modifier.height(6.dp))
+          Text(
+            text = "Your changes for this reminder will be discarded.",
+            color = CoolSilver,
+            fontSize = 13.sp,
+          )
+          Spacer(Modifier.height(16.dp))
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            Button(
+              onClick = { showDiscardConfirm = false },
+              shape = RoundedCornerShape(50),
+              colors = ButtonDefaults.buttonColors(
+                containerColor = Color(0x22FFFFFF),
+                contentColor = PureWhite,
+              ),
+              modifier = Modifier.weight(1f),
+            ) {
+              Text("Keep Editing", color = PureWhite, fontSize = 13.sp)
+            }
+            Button(
+              onClick = {
+                showDiscardConfirm = false
+                keyboardController?.hide()
+                onCancel()
+              },
+              shape = RoundedCornerShape(50),
+              colors = ButtonDefaults.buttonColors(
+                containerColor = PureWhite,
+                contentColor = ObsidianBlack,
+              ),
+              modifier = Modifier.weight(1f),
+            ) {
+              Text("Exit", color = ObsidianBlack, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun RadialFlashClockButton(
+  shouldFlash: Boolean,
+  onClick: () -> Unit,
+) {
+  val transition = rememberInfiniteTransition(label = "clock_radial_flash")
+  val pulseProgress by transition.animateFloat(
+    initialValue = 0f,
+    targetValue = 1f,
+    animationSpec = infiniteRepeatable(
+      animation = tween(durationMillis = 1500, easing = LinearEasing),
+      repeatMode = AnimRepeatMode.Restart,
+    ),
+    label = "clock_pulse_progress",
+  )
+
+  Box(
+    modifier = Modifier.size(116.dp),
+    contentAlignment = Alignment.Center,
+  ) {
+    if (shouldFlash) {
+      Canvas(modifier = Modifier.size(116.dp)) {
+        val baseRadius = 38.dp.toPx()
+        val maxExpand = 18.dp.toPx()
+        val currentRadius = baseRadius + maxExpand * pulseProgress
+        val alpha = (1f - pulseProgress) * 0.55f
+        drawCircle(
+          color = PureWhite.copy(alpha = alpha),
+          radius = currentRadius,
+          style = Stroke(width = 2.dp.toPx()),
+        )
+      }
+    }
+
+    // Transparent interior behind the white clock symbol, crisp circular border only
+    Box(
+      modifier = Modifier
+        .size(76.dp)
+        .clip(CircleShape)
+        .border(1.5.dp, GlassBorderBright, CircleShape)
+        .clickable(onClick = onClick),
+      contentAlignment = Alignment.Center,
+    ) {
+      Icon(
+        imageVector = Icons.Rounded.AccessTime,
+        contentDescription = "Pick Time and Date",
+        tint = PureWhite,
+        modifier = Modifier.size(38.dp),
+      )
+    }
   }
 }
 

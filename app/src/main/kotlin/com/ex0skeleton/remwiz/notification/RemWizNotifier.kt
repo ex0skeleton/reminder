@@ -6,6 +6,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.view.View
 import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
 import com.ex0skeleton.remwiz.MainActivity
@@ -19,7 +20,6 @@ import java.time.format.DateTimeFormatter
 object RemWizNotifier {
   const val CHANNEL_REMINDERS_ALERT = "remwiz_reminders_alert_v1"
   const val CHANNEL_REMINDERS_SILENT = "remwiz_reminders_shade_v1"
-  const val CHANNEL_OVERLAY_SERVICE = "remwiz_overlay_service_v1"
   private const val NOTIFICATION_BASE_ID = 4000
 
   fun createChannels(context: Context) {
@@ -49,17 +49,7 @@ object RemWizNotifier {
       lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
     }
 
-    val serviceChannel = NotificationChannel(
-      CHANNEL_OVERLAY_SERVICE,
-      "RemWiz Active Banner",
-      NotificationManager.IMPORTANCE_MIN
-    ).apply {
-      description = "Keeps the active floating reminder banner visible until dismissed"
-      setSound(null, null)
-      setShowBadge(false)
-    }
-
-    nm.createNotificationChannels(listOf(alertChannel, shadeChannel, serviceChannel))
+    nm.createNotificationChannels(listOf(alertChannel, shadeChannel))
   }
 
   fun showReminderNotification(
@@ -116,9 +106,6 @@ object RemWizNotifier {
           )
         )
       }
-      if (reminder.isNagging) {
-        append("  •  Delayed")
-      }
     }
 
     val layoutRes = if (reminder.isRepeating) {
@@ -127,12 +114,31 @@ object RemWizNotifier {
       R.layout.notification_reminder_single
     }
 
-    val remoteViews = RemoteViews(context.packageName, layoutRes).apply {
-      setTextViewText(R.id.notif_title, reminder.title.ifBlank { "RemWiz Reminder" })
-      setTextViewText(R.id.notif_subtitle, subtitle)
-      setOnClickPendingIntent(R.id.notif_btn_done, donePendingIntent)
-      if (reminder.isRepeating) {
-        setOnClickPendingIntent(R.id.notif_btn_repeat, repeatPendingIntent)
+    fun buildRemoteViews(showFullNote: Boolean): RemoteViews {
+      return RemoteViews(context.packageName, layoutRes).apply {
+        setTextViewText(R.id.notif_title, reminder.title.ifBlank { "RemWiz Reminder" })
+        setTextViewText(R.id.notif_subtitle, subtitle)
+        if (showFullNote && reminder.note.isNotBlank()) {
+          setViewVisibility(R.id.notif_note, View.VISIBLE)
+          setTextViewText(R.id.notif_note, reminder.note)
+        } else {
+          setViewVisibility(R.id.notif_note, View.GONE)
+        }
+        setOnClickPendingIntent(R.id.notif_btn_done, donePendingIntent)
+        if (reminder.isRepeating) {
+          setOnClickPendingIntent(R.id.notif_btn_repeat, repeatPendingIntent)
+        }
+      }
+    }
+
+    val collapsedViews = buildRemoteViews(showFullNote = reminder.note.isNotBlank())
+    val expandedViews = buildRemoteViews(showFullNote = true)
+
+    val fullContentText = buildString {
+      append(subtitle)
+      if (reminder.note.isNotBlank()) {
+        append("\n")
+        append(reminder.note)
       }
     }
 
@@ -140,10 +146,10 @@ object RemWizNotifier {
     val builder = NotificationCompat.Builder(context, channelId)
       .setSmallIcon(R.drawable.ic_notif_bell)
       .setContentTitle(reminder.title.ifBlank { "RemWiz Reminder" })
-      .setContentText(subtitle)
-      .setCustomContentView(remoteViews)
-      .setCustomBigContentView(remoteViews)
-      .setCustomHeadsUpContentView(remoteViews)
+      .setContentText(fullContentText)
+      .setCustomContentView(collapsedViews)
+      .setCustomBigContentView(expandedViews)
+      .setCustomHeadsUpContentView(expandedViews)
       .setStyle(NotificationCompat.DecoratedCustomViewStyle())
       .setContentIntent(openIntent)
       .setDeleteIntent(swipeDismissPendingIntent)

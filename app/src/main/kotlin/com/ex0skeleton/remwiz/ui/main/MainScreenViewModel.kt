@@ -102,6 +102,10 @@ class MainScreenViewModel(private val container: AppContainer) : ViewModel() {
     }
   }
 
+  fun updateDefaultNagEnabled(enabled: Boolean) {
+    viewModelScope.launch { container.settingsRepository.setDefaultNagEnabled(enabled) }
+  }
+
   fun updateDefaultNagMinutes(minutes: Int) {
     viewModelScope.launch { container.settingsRepository.setDefaultNagMinutes(minutes) }
   }
@@ -112,10 +116,6 @@ class MainScreenViewModel(private val container: AppContainer) : ViewModel() {
 
   fun updateVibrateOnAlarm(enabled: Boolean) {
     viewModelScope.launch { container.settingsRepository.setVibrateOnAlarm(enabled) }
-  }
-
-  fun updateUseFloatingOverlay(enabled: Boolean) {
-    viewModelScope.launch { container.settingsRepository.setUseFloatingOverlay(enabled) }
   }
 
   class Factory(private val container: AppContainer) : ViewModelProvider.Factory {

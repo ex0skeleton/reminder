@@ -15,46 +15,46 @@ import kotlinx.coroutines.flow.map
 private val Context.settingsDataStore: DataStore<Preferences> by preferencesDataStore(name = "remwiz_settings")
 
 data class AppSettings(
+  val defaultNagEnabled: Boolean = true,
   val defaultNagMinutes: Int = 10,
   val defaultSnoozeMinutes: Int = 15,
   val defaultSoundUri: String? = null,
   val defaultSoundLabel: String = "Default (Beep)",
   val vibrateOnAlarm: Boolean = true,
-  val useFloatingOverlay: Boolean = true,
   val showBottomAdBanner: Boolean = true,
 )
 
 class SettingsRepository(private val context: Context) {
   private object Keys {
+    val DEFAULT_NAG_ENABLED = booleanPreferencesKey("default_nag_enabled")
     val DEFAULT_NAG_MINUTES = intPreferencesKey("default_nag_minutes")
     val DEFAULT_SNOOZE_MINUTES = intPreferencesKey("default_snooze_minutes")
     val DEFAULT_SOUND_URI = stringPreferencesKey("default_sound_uri")
     val DEFAULT_SOUND_LABEL = stringPreferencesKey("default_sound_label")
     val VIBRATE_ON_ALARM = booleanPreferencesKey("vibrate_on_alarm")
-    val USE_FLOATING_OVERLAY = booleanPreferencesKey("use_floating_overlay")
     val SHOW_BOTTOM_AD_BANNER = booleanPreferencesKey("show_bottom_ad_banner")
   }
 
   val settingsFlow: Flow<AppSettings> = context.settingsDataStore.data.map { prefs ->
     AppSettings(
-      defaultNagMinutes = (prefs[Keys.DEFAULT_NAG_MINUTES] ?: 10).coerceIn(1, 120),
+      defaultNagEnabled = prefs[Keys.DEFAULT_NAG_ENABLED] ?: true,
+      defaultNagMinutes = (prefs[Keys.DEFAULT_NAG_MINUTES] ?: 10).coerceIn(1, 180),
       defaultSnoozeMinutes = (prefs[Keys.DEFAULT_SNOOZE_MINUTES] ?: 15).coerceIn(1, 180),
       defaultSoundUri = prefs[Keys.DEFAULT_SOUND_URI],
       defaultSoundLabel = prefs[Keys.DEFAULT_SOUND_LABEL] ?: "Default (Beep)",
       vibrateOnAlarm = prefs[Keys.VIBRATE_ON_ALARM] ?: true,
-      useFloatingOverlay = prefs[Keys.USE_FLOATING_OVERLAY] ?: true,
       showBottomAdBanner = prefs[Keys.SHOW_BOTTOM_AD_BANNER] ?: true,
     )
   }
 
   suspend fun getCurrent(): AppSettings = settingsFlow.first()
 
-  suspend fun setDefaultNagMinutes(minutes: Int) {
-    context.settingsDataStore.edit { it[Keys.DEFAULT_NAG_MINUTES] = minutes.coerceIn(1, 120) }
+  suspend fun setDefaultNagEnabled(enabled: Boolean) {
+    context.settingsDataStore.edit { it[Keys.DEFAULT_NAG_ENABLED] = enabled }
   }
 
-  suspend fun setDefaultSnoozeMinutes(minutes: Int) {
-    context.settingsDataStore.edit { it[Keys.DEFAULT_SNOOZE_MINUTES] = minutes.coerceIn(1, 180) }
+  suspend fun setDefaultNagMinutes(minutes: Int) {
+    context.settingsDataStore.edit { it[Keys.DEFAULT_NAG_MINUTES] = minutes.coerceIn(1, 180) }
   }
 
   suspend fun setDefaultSound(uri: String?, label: String) {
@@ -70,9 +70,5 @@ class SettingsRepository(private val context: Context) {
 
   suspend fun setVibrateOnAlarm(enabled: Boolean) {
     context.settingsDataStore.edit { it[Keys.VIBRATE_ON_ALARM] = enabled }
-  }
-
-  suspend fun setUseFloatingOverlay(enabled: Boolean) {
-    context.settingsDataStore.edit { it[Keys.USE_FLOATING_OVERLAY] = enabled }
   }
 }

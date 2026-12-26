@@ -25,8 +25,9 @@ interface VoiceCommandParser {
 }
 
 /**
- * Offline, order-independent, noise- and hurry-tolerant Kotlin command parser.
- * Designed behind [VoiceCommandParser] so a future cloud or on-device LLM can be swapped in seamlessly.
+ * Offline, free-form, self-correction-aware Kotlin command parser.
+ * Splits rambling speech into sequential clauses so later corrections ("no no", "wait",
+ * "actually", "sorry", "i mean") cleanly override earlier repeat/time/date/title statements.
  */
 class OfflineVoiceCommandParser : VoiceCommandParser {
 
@@ -49,8 +50,14 @@ class OfflineVoiceCommandParser : VoiceCommandParser {
     DayOfWeek.SUNDAY to listOf("sunday", "sun", "sundays"),
   )
 
+  private val correctionSplitter = Regex(
+    """(?:,\s*|\b(?:no[,\s]+no|no\s+wait|actually|sorry|i\s+mean|scratch\s+that|cancel\s+that|wait)\b[,\s]*)""",
+    RegexOption.IGNORE_CASE,
+  )
+
   override fun parse(rawTranscript: String, now: ZonedDateTime): ParsedVoiceReminder {
-    var working = normalizeSpeech(rawTranscript)
+    val normalized = normalizeSpeech(rawTranscript)
+    val clauses = normalized.split(correctionSplitter).map { it.trim() }.filter { it.isNotBlank() }
 
     var repeatMode = RepeatMode.NONE
     var weekDaysMask = 0
@@ -62,173 +69,206 @@ class OfflineVoiceCommandParser : VoiceCommandParser {
     var hour12: Int? = null
     var minute: Int? = null
     var isPm: Boolean? = null
+    var periodHintPm: Boolean? = null
 
-    // 1. Extract "in X minutes/hours/days" relative offset first.
-    val relativeRegex = Regex(
-      """\bin\s+(\d+)\s+(minutes?|mins?|hours?|hrs?|days?|weeks?|wks?)\b""",
-      RegexOption.IGNORE_CASE
-    )
-    relativeRegex.find(working)?.let { match ->
-      val amount = match.groupValues[1].toLongOrNull() ?: 1L
-      val unitRaw = match.groupValues[2].lowercase()
-      val shifted = when {
-        unitRaw.startsWith("min") -> now.plusMinutes(amount)
-        unitRaw.startsWith("h") -> now.plusHours(amount)
-        unitRaw.startsWith("d") -> now.plusDays(amount)
-        unitRaw.startsWith("w") -> now.plusWeeks(amount)
-        else -> now
-      }
-      targetDate = shifted.toLocalDate()
-      hasExplicitDate = true
-      val h24 = shifted.hour
-      isPm = h24 >= 12
-      hour12 = when {
-        h24 == 0 -> 12
-        h24 > 12 -> h24 - 12
-        else -> h24
-      }
-      minute = shifted.minute
-      working = working.removeRange(match.range)
-    }
+    var explicitNamedTitle: String? = null
+    val residualTitleFragments = mutableListOf<String>()
 
-    // 2. Extract custom repeat: "every [N] minutes/hours/days/weeks/months/years" or "daily/hourly/weekly/monthly/yearly"
-    val everyCustomRegex = Regex(
-      """\bevery\s+(?:(\d+)\s+)?(minutes?|mins?|hours?|hrs?|days?|weeks?|wks?|months?|mos?|years?|yrs?)\b""",
-      RegexOption.IGNORE_CASE
-    )
-    everyCustomRegex.find(working)?.let { match ->
-      val qty = match.groupValues[1].toIntOrNull() ?: 1
-      val unitWord = match.groupValues[2].lowercase()
-      customValue = qty.coerceAtLeast(1)
-      customUnit = when {
-        unitWord.startsWith("min") -> RepeatUnit.MINUTE
-        unitWord.startsWith("h") -> RepeatUnit.HOUR
-        unitWord.startsWith("d") -> RepeatUnit.DAY
-        unitWord.startsWith("w") -> RepeatUnit.WEEK
-        unitWord.startsWith("mo") -> RepeatUnit.MONTH
-        else -> RepeatUnit.YEAR
-      }
-      repeatMode = RepeatMode.CUSTOM_INTERVAL
-      working = working.removeRange(match.range)
-    }
+    for (rawClause in clauses) {
+      var working = rawClause
 
-    if (repeatMode == RepeatMode.NONE) {
-      val singleWordRepeat = mapOf(
-        "hourly" to RepeatUnit.HOUR,
-        "daily" to RepeatUnit.DAY,
-        "everyday" to RepeatUnit.DAY,
-        "weekly" to RepeatUnit.WEEK,
-        "monthly" to RepeatUnit.MONTH,
-        "yearly" to RepeatUnit.YEAR,
-        "annually" to RepeatUnit.YEAR,
+      // Detect explicit naming phrase in this clause: "named Drink water", "called Pay rent"
+      val namedRegex = Regex(
+        """\b(?:named|called|titled)\s+(.+)$""",
+        RegexOption.IGNORE_CASE,
       )
-      for ((kw, unit) in singleWordRepeat) {
-        val kwRegex = Regex("""\b$kw\b""", RegexOption.IGNORE_CASE)
-        if (kwRegex.containsMatchIn(working)) {
-          repeatMode = RepeatMode.CUSTOM_INTERVAL
-          customValue = 1
-          customUnit = unit
-          working = kwRegex.replace(working, " ")
-          break
+      namedRegex.find(working)?.let { m ->
+        val extracted = cleanTaskTitle(stripTimeAndRepeatTokens(m.groupValues[1]))
+        if (extracted.isNotBlank()) {
+          explicitNamedTitle = extracted
         }
+        working = working.removeRange(m.range).trim()
       }
-    }
 
-    // 3. Extract weekdays (either for weekly repeat if "every"/plural/multiple days, or next date)
-    val matchedDays = mutableListOf<DayOfWeek>()
-    val everyPrefixPresent = Regex("""\bevery\b""", RegexOption.IGNORE_CASE).containsMatchIn(working)
-    if (Regex("""\bweekdays\b""", RegexOption.IGNORE_CASE).containsMatchIn(working)) {
-      matchedDays.addAll(
-        listOf(
-          DayOfWeek.MONDAY,
-          DayOfWeek.TUESDAY,
-          DayOfWeek.WEDNESDAY,
-          DayOfWeek.THURSDAY,
-          DayOfWeek.FRIDAY
-        )
+      // 1. Relative offset: "in X minutes/hours/days"
+      val relativeRegex = Regex(
+        """\bin\s+(\d+)\s+(minutes?|mins?|hours?|hrs?|days?|weeks?|wks?)\b""",
+        RegexOption.IGNORE_CASE,
       )
-      working = Regex("""\b(?:on\s+|every\s+)?weekdays\b""", RegexOption.IGNORE_CASE).replace(working, " ")
-    }
-    if (Regex("""\bweekends?\b""", RegexOption.IGNORE_CASE).containsMatchIn(working)) {
-      matchedDays.addAll(listOf(DayOfWeek.SATURDAY, DayOfWeek.SUNDAY))
-      working = Regex("""\b(?:on\s+|every\s+)?weekends?\b""", RegexOption.IGNORE_CASE).replace(working, " ")
-    }
-    for ((day, aliases) in weekdayAliases) {
-      val aliasPattern = aliases.joinToString("|")
-      val dayRegex = Regex("""\b(?:(?:on|every|and)\s+)*($aliasPattern)\b""", RegexOption.IGNORE_CASE)
-      if (dayRegex.containsMatchIn(working)) {
-        matchedDays.add(day)
-        working = dayRegex.replace(working, " ")
+      relativeRegex.find(working)?.let { match ->
+        val amount = match.groupValues[1].toLongOrNull() ?: 1L
+        val unitRaw = match.groupValues[2].lowercase()
+        val shifted = when {
+          unitRaw.startsWith("min") -> now.plusMinutes(amount)
+          unitRaw.startsWith("h") -> now.plusHours(amount)
+          unitRaw.startsWith("d") -> now.plusDays(amount)
+          unitRaw.startsWith("w") -> now.plusWeeks(amount)
+          else -> now
+        }
+        targetDate = shifted.toLocalDate()
+        hasExplicitDate = true
+        val h24 = shifted.hour
+        isPm = h24 >= 12
+        hour12 = when {
+          h24 == 0 -> 12
+          h24 > 12 -> h24 - 12
+          else -> h24
+        }
+        minute = shifted.minute
+        working = working.removeRange(match.range)
       }
-    }
-    if (matchedDays.isNotEmpty()) {
-      val distinctDays = matchedDays.distinct()
-      if (everyPrefixPresent || distinctDays.size > 1 || repeatMode == RepeatMode.WEEKLY_DAYS) {
-        repeatMode = RepeatMode.WEEKLY_DAYS
-        distinctDays.forEach { weekDaysMask = weekDaysMask or RecurrenceEngine.dayBit(it) }
-        // Advance date to the earliest matching upcoming day
-        var probe = now.toLocalDate()
-        for (i in 0..7) {
-          if (RecurrenceEngine.isDaySelected(weekDaysMask, probe.dayOfWeek)) {
-            targetDate = probe
-            hasExplicitDate = true
+
+      // 2. Custom repeat in this clause (later clauses overwrite earlier repeat specs!)
+      var clauseMatchedRepeat = false
+      val everyCustomRegex = Regex(
+        """\b(?:it\s+will\s+(?:be\s+)?repeat(?:ed)?\s+)?every\s+(?:(\d+)\s+)?(minutes?|mins?|hours?|hrs?|days?|weeks?|wks?|months?|mos?|years?|yrs?)\b""",
+        RegexOption.IGNORE_CASE,
+      )
+      everyCustomRegex.find(working)?.let { match ->
+        val qty = match.groupValues[1].toIntOrNull() ?: 1
+        val unitWord = match.groupValues[2].lowercase()
+        customValue = qty.coerceAtLeast(1)
+        customUnit = when {
+          unitWord.startsWith("min") -> RepeatUnit.MINUTE
+          unitWord.startsWith("h") -> RepeatUnit.HOUR
+          unitWord.startsWith("d") -> RepeatUnit.DAY
+          unitWord.startsWith("w") -> RepeatUnit.WEEK
+          unitWord.startsWith("mo") -> RepeatUnit.MONTH
+          else -> RepeatUnit.YEAR
+        }
+        repeatMode = RepeatMode.CUSTOM_INTERVAL
+        weekDaysMask = 0
+        clauseMatchedRepeat = true
+        working = working.removeRange(match.range)
+      }
+
+      if (!clauseMatchedRepeat) {
+        val singleWordRepeat = mapOf(
+          "hourly" to RepeatUnit.HOUR,
+          "daily" to RepeatUnit.DAY,
+          "everyday" to RepeatUnit.DAY,
+          "weekly" to RepeatUnit.WEEK,
+          "monthly" to RepeatUnit.MONTH,
+          "yearly" to RepeatUnit.YEAR,
+          "annually" to RepeatUnit.YEAR,
+        )
+        for ((kw, unit) in singleWordRepeat) {
+          val kwRegex = Regex("""\b$kw\b""", RegexOption.IGNORE_CASE)
+          if (kwRegex.containsMatchIn(working)) {
+            repeatMode = RepeatMode.CUSTOM_INTERVAL
+            customValue = 1
+            customUnit = unit
+            weekDaysMask = 0
+            clauseMatchedRepeat = true
+            working = kwRegex.replace(working, " ")
             break
           }
-          probe = probe.plusDays(1)
         }
-      } else {
-        targetDate = now.toLocalDate().with(TemporalAdjusters.nextOrSame(distinctDays.first()))
+      }
+
+      // 3. Weekdays in this clause
+      val matchedDays = mutableListOf<DayOfWeek>()
+      val repeatCueInClause = Regex(
+        """\b(?:every|repeat(?:ed|ing)?|weekdays|weekends?)\b""",
+        RegexOption.IGNORE_CASE,
+      ).containsMatchIn(working)
+
+      if (Regex("""\bweekdays\b""", RegexOption.IGNORE_CASE).containsMatchIn(working)) {
+        matchedDays.addAll(
+          listOf(
+            DayOfWeek.MONDAY,
+            DayOfWeek.TUESDAY,
+            DayOfWeek.WEDNESDAY,
+            DayOfWeek.THURSDAY,
+            DayOfWeek.FRIDAY,
+          )
+        )
+        working = Regex("""\b(?:on\s+|in\s+|every\s+)?weekdays\b""", RegexOption.IGNORE_CASE)
+          .replace(working, " ")
+      }
+      if (Regex("""\bweekends?\b""", RegexOption.IGNORE_CASE).containsMatchIn(working)) {
+        matchedDays.addAll(listOf(DayOfWeek.SATURDAY, DayOfWeek.SUNDAY))
+        working = Regex("""\b(?:on\s+|in\s+|every\s+)?weekends?\b""", RegexOption.IGNORE_CASE)
+          .replace(working, " ")
+      }
+      for ((day, aliases) in weekdayAliases) {
+        val aliasPattern = aliases.joinToString("|")
+        val dayRegex = Regex("""\b(?:(?:on|in|every|and)\s+)*($aliasPattern)\b""", RegexOption.IGNORE_CASE)
+        if (dayRegex.containsMatchIn(working)) {
+          matchedDays.add(day)
+          working = dayRegex.replace(working, " ")
+        }
+      }
+
+      if (matchedDays.isNotEmpty() && !clauseMatchedRepeat) {
+        val distinctDays = matchedDays.distinct()
+        if (repeatCueInClause || distinctDays.size > 1 || repeatMode == RepeatMode.WEEKLY_DAYS) {
+          // If this is a new repeat clause following an earlier clause, replace the mask cleanly
+          var nextMask = weekDaysMask
+          if (repeatCueInClause) {
+            nextMask = 0
+          }
+          distinctDays.forEach { nextMask = nextMask or RecurrenceEngine.dayBit(it) }
+          weekDaysMask = nextMask
+          repeatMode = RepeatMode.WEEKLY_DAYS
+          var probe = now.toLocalDate()
+          for (i in 0..7) {
+            if (RecurrenceEngine.isDaySelected(weekDaysMask, probe.dayOfWeek)) {
+              targetDate = probe
+              hasExplicitDate = true
+              break
+            }
+            probe = probe.plusDays(1)
+          }
+        } else {
+          targetDate = now.toLocalDate().with(TemporalAdjusters.nextOrSame(distinctDays.first()))
+          hasExplicitDate = true
+        }
+      }
+
+      // 4. Relative dates
+      val dayAfterRegex = Regex("""\b(?:day\s+after\s+tomorrow|overmorrow)\b""", RegexOption.IGNORE_CASE)
+      if (dayAfterRegex.containsMatchIn(working)) {
+        targetDate = now.toLocalDate().plusDays(2)
         hasExplicitDate = true
+        working = dayAfterRegex.replace(working, " ")
       }
-    }
-
-    // 4. Extract explicit relative dates: today / tomorrow / day after tomorrow / next week
-    val dayAfterRegex = Regex("""\b(?:day\s+after\s+tomorrow|overmorrow)\b""", RegexOption.IGNORE_CASE)
-    if (dayAfterRegex.containsMatchIn(working)) {
-      targetDate = now.toLocalDate().plusDays(2)
-      hasExplicitDate = true
-      working = dayAfterRegex.replace(working, " ")
-    }
-    val tomorrowRegex = Regex("""\b(?:tomorrow|tmrw|2mrw)\b""", RegexOption.IGNORE_CASE)
-    if (tomorrowRegex.containsMatchIn(working)) {
-      targetDate = now.toLocalDate().plusDays(1)
-      hasExplicitDate = true
-      working = tomorrowRegex.replace(working, " ")
-    }
-    val todayRegex = Regex("""\b(?:today|tonight)\b""", RegexOption.IGNORE_CASE)
-    todayRegex.find(working)?.let {
-      if (it.value.equals("tonight", ignoreCase = true) && isPm == null) {
-        isPm = true
+      val tomorrowRegex = Regex("""\b(?:tomorrow|tmrw|2mrw)\b""", RegexOption.IGNORE_CASE)
+      if (tomorrowRegex.containsMatchIn(working)) {
+        targetDate = now.toLocalDate().plusDays(1)
+        hasExplicitDate = true
+        working = tomorrowRegex.replace(working, " ")
       }
-      targetDate = now.toLocalDate()
-      hasExplicitDate = true
-      working = working.removeRange(it.range)
-    }
-
-    // Extract time-of-day hints if AM/PM isn't explicitly stated
-    var periodHintPm: Boolean? = isPm
-    val periodHints = listOf(
-      Regex("""\b(?:in\s+the\s+)?morning\b""", RegexOption.IGNORE_CASE) to false,
-      Regex("""\b(?:in\s+the\s+)?afternoon\b""", RegexOption.IGNORE_CASE) to true,
-      Regex("""\b(?:in\s+the\s+)?evening\b""", RegexOption.IGNORE_CASE) to true,
-      Regex("""\bat\s+night\b""", RegexOption.IGNORE_CASE) to true,
-    )
-    for ((regex, pmFlag) in periodHints) {
-      if (regex.containsMatchIn(working)) {
-        if (periodHintPm == null) periodHintPm = pmFlag
-        working = regex.replace(working, " ")
+      val todayRegex = Regex("""\b(?:today|tonight)\b""", RegexOption.IGNORE_CASE)
+      todayRegex.find(working)?.let {
+        if (it.value.equals("tonight", ignoreCase = true)) {
+          periodHintPm = true
+        }
+        targetDate = now.toLocalDate()
+        hasExplicitDate = true
+        working = working.removeRange(it.range)
       }
-    }
 
-    // 5. Extract clock time if not already populated by relative "in X mins"
-    if (hour12 == null) {
-      // Matches: "at 7:30 pm", "7 30 p.m.", "19:45", "at 7 o'clock", "7pm", "at 8"
+      val periodHints = listOf(
+        Regex("""\b(?:in\s+the\s+)?morning\b""", RegexOption.IGNORE_CASE) to false,
+        Regex("""\b(?:in\s+the\s+)?afternoon\b""", RegexOption.IGNORE_CASE) to true,
+        Regex("""\b(?:in\s+the\s+)?evening\b""", RegexOption.IGNORE_CASE) to true,
+        Regex("""\bat\s+night\b""", RegexOption.IGNORE_CASE) to true,
+      )
+      for ((regex, pmFlag) in periodHints) {
+        if (regex.containsMatchIn(working)) {
+          periodHintPm = pmFlag
+          working = regex.replace(working, " ")
+        }
+      }
+
+      // 5. Clock time in this clause (later clauses overwrite earlier time specs!)
       val timeRegex = Regex(
         """\b(?:at\s+)?(\d{1,2})(?:\s*[:.\s]\s*(\d{2}))?\s*(a\.?m\.?|p\.?m\.?|o'?clock)?\b""",
-        RegexOption.IGNORE_CASE
+        RegexOption.IGNORE_CASE,
       )
       val candidates = timeRegex.findAll(working).toList()
-      val chosen = candidates.firstOrNull { match ->
+      val chosen = candidates.lastOrNull { match ->
         val full = match.value
         val hasAt = full.trimStart().startsWith("at", ignoreCase = true)
         val hasColonOrMin = match.groupValues[2].isNotEmpty()
@@ -252,20 +292,24 @@ class OfflineVoiceCommandParser : VoiceCommandParser {
               isPm = true
             }
             else -> {
-              hour12 = if (rawHour == 0) 12 else rawHour
+              hour12 = rawHour
               isPm = when {
                 suffix.startsWith("p") -> true
                 suffix.startsWith("a") -> false
-                else -> periodHintPm // stays null if user didn't clarify AM/PM!
+                else -> periodHintPm
               }
             }
           }
           working = working.removeRange(match.range)
         }
       }
+
+      val residual = cleanTaskTitle(working)
+      if (residual.isNotBlank()) {
+        residualTitleFragments += residual
+      }
     }
 
-    // If user gave a time earlier today and no explicit date, and we know AM/PM and it's already passed, bump to tomorrow
     val h12 = hour12
     val min = minute
     val pm = isPm
@@ -277,10 +321,11 @@ class OfflineVoiceCommandParser : VoiceCommandParser {
       }
     }
 
-    val cleanedTitle = cleanTaskTitle(working)
+    val finalTitle = explicitNamedTitle?.takeIf { it.isNotBlank() }
+      ?: cleanTaskTitle(residualTitleFragments.joinToString(" "))
 
     return ParsedVoiceReminder(
-      title = cleanedTitle,
+      title = finalTitle,
       date = targetDate,
       hour12 = hour12,
       minute = minute,
@@ -293,21 +338,27 @@ class OfflineVoiceCommandParser : VoiceCommandParser {
     )
   }
 
+  private fun stripTimeAndRepeatTokens(input: String): String {
+    var s = input
+    s = s.replace(Regex("""\b(?:it\s+will\s+(?:be\s+)?repeat(?:ed)?|repeat(?:ed|ing)?\s+every)\b.*$""", RegexOption.IGNORE_CASE), "")
+    s = s.replace(Regex("""\b(?:at\s+)?\d{1,2}(?:\s*[:.]\s*\d{2})?\s*(?:am|pm)\b""", RegexOption.IGNORE_CASE), "")
+    return s
+  }
+
   private fun normalizeSpeech(input: String): String {
     var text = " " + input.trim() + " "
     text = text.replace("p.m.", "pm", ignoreCase = true)
       .replace("a.m.", "am", ignoreCase = true)
       .replace("p. m.", "pm", ignoreCase = true)
       .replace("a. m.", "am", ignoreCase = true)
+      .replace(Regex("""\b(?:u+m+|u+h+|e+r+|h+m+|a+h+)\b""", RegexOption.IGNORE_CASE), " ")
       .replace(Regex("""\bevery\s+day\b""", RegexOption.IGNORE_CASE), "everyday")
       .replace(Regex("""\bhalf\s+an\s+hour\b""", RegexOption.IGNORE_CASE), "30 minutes")
       .replace(Regex("""\bquarter\s+(?:of\s+an\s+)?hour\b""", RegexOption.IGNORE_CASE), "15 minutes")
 
-    // Convert spoken numbers to digits
     for ((word, num) in wordNumbers) {
       text = text.replace(Regex("""\b$word\b""", RegexOption.IGNORE_CASE), num.toString())
     }
-    // Common noisy/hurried homophones near time markers: "at for pm" -> "at 4 pm", "to 30 pm" -> "2 30 pm"
     text = text.replace(Regex("""\bat\s+for\b""", RegexOption.IGNORE_CASE), "at 4")
       .replace(Regex("""\bfor\s+(pm|am|o'?clock)\b""", RegexOption.IGNORE_CASE)) { "4 ${it.groupValues[1]}" }
       .replace(Regex("""\b(?:to|too)\s+(pm|am|o'?clock)\b""", RegexOption.IGNORE_CASE)) { "2 ${it.groupValues[1]}" }
@@ -318,11 +369,20 @@ class OfflineVoiceCommandParser : VoiceCommandParser {
 
   private fun cleanTaskTitle(raw: String): String {
     var s = raw.replace(Regex("""\s+"""), " ").trim()
+    val phraseRemovals = listOf(
+      Regex("""\bit\s+will\s+(?:be\s+)?repeat(?:ed)?(?:\s+in|\s+on)?\b""", RegexOption.IGNORE_CASE),
+      Regex("""\bwill\s+repeat\b""", RegexOption.IGNORE_CASE),
+      Regex("""\bthen\s+repeat\b""", RegexOption.IGNORE_CASE),
+    )
+    for (r in phraseRemovals) {
+      s = r.replace(s, " ").replace(Regex("""\s+"""), " ").trim()
+    }
+
     val leadingFillers = listOf(
-      Regex("""^(?:hey|ok|okay|hi|hello|please|uh|um|remwiz)\b[\s,]*""", RegexOption.IGNORE_CASE),
+      Regex("""^(?:hey|ok|okay|hi|hello|please|remwiz|so|well)\b[\s,]*""", RegexOption.IGNORE_CASE),
       Regex("""^(?:can you|could you|please)\s+""", RegexOption.IGNORE_CASE),
-      Regex("""^(?:remind me to|remind me|set a reminder to|set a reminder for|set reminder to|set reminder|set an alarm to|set an alarm for|set alarm for|add a task to|add task to|add reminder to)\s*""", RegexOption.IGNORE_CASE),
-      Regex("""^(?:to|for|at|on|every)\s+""", RegexOption.IGNORE_CASE),
+      Regex("""^(?:remind me to|remind me|set a reminder to|set a reminder for|set a reminder|set reminder to|set reminder|set an alarm to|set an alarm for|set alarm for|add a task to|add task to|add reminder to|named|called|titled)\s*""", RegexOption.IGNORE_CASE),
+      Regex("""^(?:to|for|at|on|in|every|and)\s+""", RegexOption.IGNORE_CASE),
     )
     var changed = true
     while (changed) {
@@ -335,7 +395,7 @@ class OfflineVoiceCommandParser : VoiceCommandParser {
         }
       }
     }
-    val trailingFillers = Regex("""[\s,]+(?:please|every|at|on|for|to|and)$""", RegexOption.IGNORE_CASE)
+    val trailingFillers = Regex("""[\s,]+(?:please|every|at|on|in|for|to|and|it|will|be|repeated|repeat)$""", RegexOption.IGNORE_CASE)
     var trailChanged = true
     while (trailChanged) {
       val next = trailingFillers.replace(s, "").trim().trim(',', '.', ';', ':')

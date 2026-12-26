@@ -28,6 +28,21 @@ class OfflineVoiceCommandParserTest {
   }
 
   @Test
+  fun `parses rambling speech with hesitation and self-corrections`() {
+    val result = parser.parse(
+      "Ummmm, set a reminder, named Drink water, it will be repeated in monday, Tuesday, no no, It will repeat everyday, at 6.30 PM, no no 6.30 am",
+      fixedNow,
+    )
+    assertEquals("Drink water", result.title)
+    assertEquals(RepeatMode.CUSTOM_INTERVAL, result.repeatMode)
+    assertEquals(1, result.customValue)
+    assertEquals(RepeatUnit.DAY, result.customUnit)
+    assertEquals(6, result.hour12)
+    assertEquals(30, result.minute)
+    assertEquals(false, result.isPm)
+  }
+
+  @Test
   fun `parses hurried speech with title first and date last`() {
     val result = parser.parse("Pay electric bill tomorrow 6 pm", fixedNow)
     assertEquals("Pay electric bill", result.title)

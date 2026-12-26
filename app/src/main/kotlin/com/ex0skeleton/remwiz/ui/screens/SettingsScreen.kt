@@ -1,7 +1,6 @@
 package com.ex0skeleton.remwiz.ui.screens
 
 import android.Manifest
-import android.app.AlarmManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -10,8 +9,16 @@ import android.os.Build
 import android.os.PowerManager
 import android.provider.OpenableColumns
 import android.provider.Settings
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,20 +28,23 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.BatteryChargingFull
-import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Snooze
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material3.Button
@@ -45,6 +55,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -53,33 +64,71 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.ex0skeleton.remwiz.alarm.AlarmAudioPlayer
 import com.ex0skeleton.remwiz.data.prefs.AppSettings
 import com.ex0skeleton.remwiz.ui.components.LiquidGlassCard
 import com.ex0skeleton.remwiz.ui.components.SnoozeDurationDialog
 import com.ex0skeleton.remwiz.ui.theme.CoolSilver
+import com.ex0skeleton.remwiz.ui.theme.GlassBorderBright
 import com.ex0skeleton.remwiz.ui.theme.ObsidianBlack
 import com.ex0skeleton.remwiz.ui.theme.PureWhite
 import com.ex0skeleton.remwiz.ui.theme.SoftWhite
-import dev.chrisbanes.haze.HazeState
 
 @Composable
 fun SettingsScreen(
   settings: AppSettings,
-  hazeState: HazeState?,
   onBack: () -> Unit,
+  onDefaultNagEnabledChange: (Boolean) -> Unit,
   onDefaultNagChange: (Int) -> Unit,
   onDefaultSoundChange: (String?, String) -> Unit,
   onVibrateChange: (Boolean) -> Unit,
-  onFloatingOverlayChange: (Boolean) -> Unit,
 ) {
   val context = LocalContext.current
+  val lifecycleOwner = LocalLifecycleOwner.current
   var showNagDialog by remember { mutableStateOf(false) }
+  var showAdhdBubble by remember { mutableStateOf(false) }
+
+  fun checkNotifGranted(): Boolean {
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      ContextCompat.checkSelfPermission(
+        context,
+        Manifest.permission.POST_NOTIFICATIONS,
+      ) == PackageManager.PERMISSION_GRANTED
+    } else {
+      true
+    }
+  }
+
+  fun checkBatteryIgnored(): Boolean {
+    return (context.getSystemService(Context.POWER_SERVICE) as PowerManager)
+      .isIgnoringBatteryOptimizations(context.packageName)
+  }
+
+  var notifGranted by remember { mutableStateOf(checkNotifGranted()) }
+  var batteryIgnored by remember { mutableStateOf(checkBatteryIgnored()) }
+
+  // Refresh permission states immediately whenever returning from system dialogs or app settings
+  DisposableEffect(lifecycleOwner) {
+    val observer = LifecycleEventObserver { _, event ->
+      if (event == Lifecycle.Event.ON_RESUME) {
+        notifGranted = checkNotifGranted()
+        batteryIgnored = checkBatteryIgnored()
+      }
+    }
+    lifecycleOwner.lifecycle.addObserver(observer)
+    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+  }
+
+  BackHandler { onBack() }
 
   val soundPicker = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.OpenDocument()
@@ -98,29 +147,22 @@ fun SettingsScreen(
 
   val notifPermissionLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.RequestPermission()
-  ) {}
-
-  val overlayGranted = Settings.canDrawOverlays(context)
-  val exactAlarmGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-    (context.getSystemService(Context.ALARM_SERVICE) as AlarmManager).canScheduleExactAlarms()
-  } else {
-    true
+  ) { granted ->
+    notifGranted = granted || checkNotifGranted()
+    if (!notifGranted) {
+      // If user previously permanently denied, take them to Android App Notification settings
+      val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+        putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+      }
+      runCatching { context.startActivity(intent) }
+    }
   }
-  val notifGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-    ContextCompat.checkSelfPermission(
-      context,
-      Manifest.permission.POST_NOTIFICATIONS,
-    ) == PackageManager.PERMISSION_GRANTED
-  } else {
-    true
-  }
-  val batteryIgnored = (context.getSystemService(Context.POWER_SERVICE) as PowerManager)
-    .isIgnoringBatteryOptimizations(context.packageName)
 
   Column(
     modifier = Modifier
       .fillMaxSize()
       .statusBarsPadding()
+      .navigationBarsPadding()
       .verticalScroll(rememberScrollState())
       .padding(horizontal = 16.dp, vertical = 12.dp),
     verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -141,9 +183,98 @@ fun SettingsScreen(
       )
     }
 
-    // Re-alert interval
+    // Default Snooze (10 minutes) toggle + subtle (?) bubble
     LiquidGlassCard(
-      hazeState = hazeState,
+      cornerRadius = 20.dp,
+      modifier = Modifier.fillMaxWidth(),
+    ) {
+      Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.weight(1f),
+          ) {
+            Icon(Icons.Rounded.Snooze, contentDescription = null, tint = PureWhite)
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+              Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                  text = "Default Snooze (${settings.defaultNagMinutes} minutes)",
+                  color = PureWhite,
+                  fontSize = 14.sp,
+                  fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(Modifier.width(6.dp))
+                Box(
+                  modifier = Modifier
+                    .size(22.dp)
+                    .clip(CircleShape)
+                    .clickable { showAdhdBubble = !showAdhdBubble },
+                  contentAlignment = Alignment.Center,
+                ) {
+                  Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.HelpOutline,
+                    contentDescription = "About Default Snooze",
+                    tint = CoolSilver,
+                    modifier = Modifier.size(16.dp),
+                  )
+                }
+              }
+              Text(
+                text = if (settings.defaultNagEnabled) {
+                  "Auto re-alerts until marked Done or Repeat"
+                } else {
+                  "Off — rings once unless per-task Snooze is On"
+                },
+                color = CoolSilver,
+                fontSize = 12.sp,
+              )
+            }
+          }
+          Switch(
+            checked = settings.defaultNagEnabled,
+            onCheckedChange = onDefaultNagEnabledChange,
+            colors = SwitchDefaults.colors(
+              checkedThumbColor = ObsidianBlack,
+              checkedTrackColor = PureWhite,
+              uncheckedThumbColor = CoolSilver,
+              uncheckedTrackColor = Color(0x28FFFFFF),
+            ),
+          )
+        }
+
+        AnimatedVisibility(
+          visible = showAdhdBubble,
+          enter = fadeIn() + scaleIn(initialScale = 0.94f),
+          exit = fadeOut() + scaleOut(targetScale = 0.94f),
+        ) {
+          Box(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(top = 10.dp)
+              .clip(RoundedCornerShape(16.dp))
+              .background(Color(0xFF222228))
+              .border(1.dp, GlassBorderBright, RoundedCornerShape(16.dp))
+              .clickable { showAdhdBubble = false }
+              .padding(12.dp),
+          ) {
+            Text(
+              text = "This button was set by the developer for himself because of his ADHD and forgetting to follow through even after the initial reminder",
+              color = SoftWhite,
+              fontSize = 12.sp,
+              lineHeight = 17.sp,
+            )
+          }
+        }
+      }
+    }
+
+    // Re-Alert Delay
+    LiquidGlassCard(
       cornerRadius = 20.dp,
       modifier = Modifier
         .fillMaxWidth()
@@ -156,9 +287,9 @@ fun SettingsScreen(
         Icon(Icons.Rounded.Timer, contentDescription = null, tint = PureWhite)
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
-          Text("Swipe-Up Re-Alert Delay", color = PureWhite, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+          Text("Re-Alert Delay", color = PureWhite, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
           Text(
-            text = "Re-pops every ${settings.defaultNagMinutes} mins when Snooze is Off",
+            text = "Re-alerts every ${settings.defaultNagMinutes} mins when Default Snooze is On",
             color = CoolSilver,
             fontSize = 12.sp,
           )
@@ -167,9 +298,8 @@ fun SettingsScreen(
       }
     }
 
-    // Default Alarm Tone
+    // Default Alarm Sound
     LiquidGlassCard(
-      hazeState = hazeState,
       cornerRadius = 20.dp,
       modifier = Modifier.fillMaxWidth(),
     ) {
@@ -195,10 +325,14 @@ fun SettingsScreen(
               containerColor = if (settings.defaultSoundUri == null) PureWhite else Color(0x22FFFFFF),
               contentColor = if (settings.defaultSoundUri == null) ObsidianBlack else PureWhite,
             ),
-            shape = RoundedCornerShape(12.dp),
+            shape = RoundedCornerShape(50),
             modifier = Modifier.weight(1f),
           ) {
-            Text("Default (Beep)", fontSize = 12.sp)
+            Text(
+              text = "Default (Beep)",
+              color = if (settings.defaultSoundUri == null) ObsidianBlack else PureWhite,
+              fontSize = 12.sp,
+            )
           }
           Button(
             onClick = { soundPicker.launch(arrayOf("audio/*")) },
@@ -206,10 +340,14 @@ fun SettingsScreen(
               containerColor = if (settings.defaultSoundUri != null) PureWhite else Color(0x22FFFFFF),
               contentColor = if (settings.defaultSoundUri != null) ObsidianBlack else PureWhite,
             ),
-            shape = RoundedCornerShape(12.dp),
+            shape = RoundedCornerShape(50),
             modifier = Modifier.weight(1f),
           ) {
-            Text("Pick Local Audio", fontSize = 12.sp)
+            Text(
+              text = "Pick Local Audio",
+              color = if (settings.defaultSoundUri != null) ObsidianBlack else PureWhite,
+              fontSize = 12.sp,
+            )
           }
         }
       }
@@ -217,7 +355,6 @@ fun SettingsScreen(
 
     // Vibration toggle
     LiquidGlassCard(
-      hazeState = hazeState,
       cornerRadius = 20.dp,
       modifier = Modifier.fillMaxWidth(),
     ) {
@@ -249,103 +386,41 @@ fun SettingsScreen(
       }
     }
 
-    // Floating Liquid Glass Banner Toggle
-    LiquidGlassCard(
-      hazeState = hazeState,
-      cornerRadius = 20.dp,
-      modifier = Modifier.fillMaxWidth(),
-    ) {
-      Row(
-        modifier = Modifier
-          .fillMaxWidth()
-          .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-      ) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-          Icon(Icons.Rounded.Layers, contentDescription = null, tint = PureWhite)
-          Spacer(Modifier.width(12.dp))
-          Column {
-            Text("Persistent Floating Banner", color = PureWhite, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-            Text("Stays popped out until Done/Repeat or Swipe Up", color = CoolSilver, fontSize = 12.sp)
-          }
-        }
-        Switch(
-          checked = settings.useFloatingOverlay,
-          onCheckedChange = onFloatingOverlayChange,
-          colors = SwitchDefaults.colors(
-            checkedThumbColor = ObsidianBlack,
-            checkedTrackColor = PureWhite,
-            uncheckedThumbColor = CoolSilver,
-            uncheckedTrackColor = Color(0x28FFFFFF),
-          ),
-        )
-      }
-    }
-
-    // System Reliability & Permissions Section
     Text(
-      text = "Alarm & Popup Reliability",
+      text = "Alarm & Notification Reliability",
       color = SoftWhite,
       fontSize = 14.sp,
       fontWeight = FontWeight.SemiBold,
       modifier = Modifier.padding(top = 6.dp, start = 4.dp),
     )
 
-    PermissionStatusCard(
-      hazeState = hazeState,
+    PermissionToggleCard(
       icon = Icons.Rounded.NotificationsActive,
       title = "Notifications Permission",
-      subtitle = if (notifGranted) "Granted" else "Required for alerts & notification bar",
-      granted = notifGranted,
-      onClick = {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-          notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+      subtitle = if (notifGranted) "Allowed" else "Toggle on to allow reminder alerts",
+      checked = notifGranted,
+      onToggle = { wantEnable ->
+        if (wantEnable) {
+          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+          }
+        } else {
+          val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+          }
+          runCatching { context.startActivity(intent) }
         }
       },
     )
 
-    PermissionStatusCard(
-      hazeState = hazeState,
-      icon = Icons.Rounded.Layers,
-      title = "Display Over Other Apps",
-      subtitle = if (overlayGranted) "Granted (persistent pop-out active)" else "Grant so pop-out stays visible until acted on",
-      granted = overlayGranted,
-      onClick = {
-        val intent = Intent(
-          Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-          Uri.parse("package:${context.packageName}"),
-        )
-        context.startActivity(intent)
-      },
-    )
-
-    PermissionStatusCard(
-      hazeState = hazeState,
-      icon = Icons.Rounded.Schedule,
-      title = "Exact Alarms",
-      subtitle = if (exactAlarmGranted) "Granted" else "Allow exact timing when phone sleeps",
-      granted = exactAlarmGranted,
-      onClick = {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-          val intent = Intent(
-            Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
-            Uri.parse("package:${context.packageName}"),
-          )
-          context.startActivity(intent)
-        }
-      },
-    )
-
-    PermissionStatusCard(
-      hazeState = hazeState,
+    PermissionToggleCard(
       icon = Icons.Rounded.BatteryChargingFull,
       title = "Unrestricted Battery",
-      subtitle = if (batteryIgnored) "Unrestricted (survives deep sleep)" else "Tap to exclude RemWiz from battery killer",
-      granted = batteryIgnored,
-      onClick = {
+      subtitle = if (batteryIgnored) "Unrestricted (survives deep sleep)" else "Toggle on to exclude from battery killer",
+      checked = batteryIgnored,
+      onToggle = {
         val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-        context.startActivity(intent)
+        runCatching { context.startActivity(intent) }
       },
     )
 
@@ -354,8 +429,9 @@ fun SettingsScreen(
 
   if (showNagDialog) {
     SnoozeDurationDialog(
+      title = "Set Default Snooze Time",
+      subtitle = "Choose how long before RemWiz re-alerts when Default Snooze is On.",
       initialMinutes = settings.defaultNagMinutes,
-      hazeState = hazeState,
       onDismiss = { showNagDialog = false },
       onConfirm = { mins ->
         onDefaultNagChange(mins)
@@ -366,43 +442,42 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun PermissionStatusCard(
-  hazeState: HazeState?,
-  icon: androidx.compose.ui.graphics.vector.ImageVector,
+private fun PermissionToggleCard(
+  icon: ImageVector,
   title: String,
   subtitle: String,
-  granted: Boolean,
-  onClick: () -> Unit,
+  checked: Boolean,
+  onToggle: (Boolean) -> Unit,
 ) {
   LiquidGlassCard(
-    hazeState = hazeState,
-    cornerRadius = 18.dp,
-    modifier = Modifier
-      .fillMaxWidth()
-      .clickable(onClick = onClick),
+    cornerRadius = 20.dp,
+    modifier = Modifier.fillMaxWidth(),
   ) {
     Row(
-      modifier = Modifier.padding(14.dp),
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 16.dp, vertical = 12.dp),
       verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-      Icon(icon, contentDescription = null, tint = PureWhite)
-      Spacer(Modifier.width(12.dp))
-      Column(modifier = Modifier.weight(1f)) {
-        Text(title, color = PureWhite, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-        Text(subtitle, color = CoolSilver, fontSize = 12.sp)
+      Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+        Icon(icon, contentDescription = null, tint = PureWhite)
+        Spacer(Modifier.width(12.dp))
+        Column {
+          Text(title, color = PureWhite, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+          Text(subtitle, color = CoolSilver, fontSize = 12.sp)
+        }
       }
-      Box(
-        modifier = Modifier
-          .clip(RoundedCornerShape(10.dp))
-          .padding(horizontal = 10.dp, vertical = 5.dp),
-      ) {
-        Text(
-          text = if (granted) "OK" else "Fix",
-          color = if (granted) CoolSilver else PureWhite,
-          fontSize = 12.sp,
-          fontWeight = FontWeight.Bold,
-        )
-      }
+      Switch(
+        checked = checked,
+        onCheckedChange = onToggle,
+        colors = SwitchDefaults.colors(
+          checkedThumbColor = ObsidianBlack,
+          checkedTrackColor = PureWhite,
+          uncheckedThumbColor = CoolSilver,
+          uncheckedTrackColor = Color(0x28FFFFFF),
+        ),
+      )
     }
   }
 }

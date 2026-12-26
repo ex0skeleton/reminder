@@ -8,7 +8,6 @@ import com.ex0skeleton.remwiz.data.model.ReminderEntity
 import com.ex0skeleton.remwiz.data.model.ReminderStatus
 import com.ex0skeleton.remwiz.data.prefs.SettingsRepository
 import com.ex0skeleton.remwiz.domain.RecurrenceEngine
-import com.ex0skeleton.remwiz.notification.HeadsUpOverlayService
 import com.ex0skeleton.remwiz.notification.RemWizNotifier
 import com.ex0skeleton.remwiz.widget.RemWizWidgetUpdater
 import kotlinx.coroutines.flow.Flow
@@ -49,7 +48,6 @@ class ReminderRepository(
   suspend fun markDone(reminderId: Long) {
     val existing = dao.getById(reminderId) ?: return
     AlarmAudioPlayer.stop()
-    HeadsUpOverlayService.dismissIfShowing(context, reminderId)
     RemWizNotifier.cancelNotification(context, reminderId)
     scheduler.cancelReminder(reminderId)
 
@@ -66,7 +64,6 @@ class ReminderRepository(
   suspend fun markRepeatNext(reminderId: Long) {
     val existing = dao.getById(reminderId) ?: return
     AlarmAudioPlayer.stop()
-    HeadsUpOverlayService.dismissIfShowing(context, reminderId)
     RemWizNotifier.cancelNotification(context, reminderId)
     scheduler.cancelReminder(reminderId)
 
@@ -102,10 +99,6 @@ class ReminderRepository(
     RemWizWidgetUpdater.refreshAll(context)
   }
 
-  /**
-   * Called when user Swipes Up on the popped-out banner or when an active reminder starts its
-   * 10-minute (or custom snooze) re-pop cycle while remaining in the notification bar.
-   */
   suspend fun scheduleDelayedRePop(reminderId: Long, stopAudio: Boolean) {
     val existing = dao.getById(reminderId) ?: return
     if (existing.status != ReminderStatus.ACTIVE) return
@@ -113,6 +106,8 @@ class ReminderRepository(
       AlarmAudioPlayer.stop()
     }
     val settings = settingsRepository.getCurrent()
+    if (!existing.snoozeEnabled && !settings.defaultNagEnabled) return
+
     val delayMinutes = if (existing.snoozeEnabled) {
       existing.snoozeMinutes.coerceAtLeast(1)
     } else {
@@ -125,12 +120,10 @@ class ReminderRepository(
     )
     dao.update(updated)
     scheduler.scheduleNag(reminderId, nextPopMillis)
-    RemWizNotifier.showReminderNotification(context, updated, silent = true)
   }
 
   suspend fun deleteReminder(reminderId: Long) {
     AlarmAudioPlayer.stop()
-    HeadsUpOverlayService.dismissIfShowing(context, reminderId)
     RemWizNotifier.cancelNotification(context, reminderId)
     scheduler.cancelReminder(reminderId)
     dao.deleteById(reminderId)

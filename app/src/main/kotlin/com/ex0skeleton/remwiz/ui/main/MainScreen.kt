@@ -1,30 +1,38 @@
 package com.ex0skeleton.remwiz.ui.main
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -81,11 +89,10 @@ import com.ex0skeleton.remwiz.ui.theme.MutedGrey
 import com.ex0skeleton.remwiz.ui.theme.ObsidianBlack
 import com.ex0skeleton.remwiz.ui.theme.PureWhite
 import com.ex0skeleton.remwiz.ui.theme.SoftWhite
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.hazeSource
 import kotlinx.coroutines.delay
 import java.time.Instant
 import java.time.ZoneId
+import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 
 private enum class RemWizTab { ACTIVE, FINISHED }
@@ -100,43 +107,45 @@ fun RemWizRootScreen(viewModel: MainScreenViewModel) {
   var showSettings by remember { mutableStateOf(false) }
   var activeDraft by remember { mutableStateOf<ReminderDraft?>(null) }
 
-  val hazeState = remember { HazeState() }
+  // On Finished tab, Back returns logically to Active tab; on Active tab, system Back exits normally
+  BackHandler(enabled = !showSettings && activeDraft == null && currentTab == RemWizTab.FINISHED) {
+    currentTab = RemWizTab.ACTIVE
+  }
 
   var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
   LaunchedEffect(Unit) {
     while (true) {
-      delay(20_000L)
+      delay(15_000L)
       nowMillis = System.currentTimeMillis()
     }
   }
 
   Box(modifier = Modifier.fillMaxSize()) {
-    // Background source for Haze backdrop blur
-    Box(
-      modifier = Modifier
-        .fillMaxSize()
-        .hazeSource(hazeState),
-    ) {
-      MonochromeLiquidBackdrop()
-    }
+    MonochromeLiquidBackdrop()
 
     AnimatedContent(
       targetState = showSettings,
       transitionSpec = {
-        (fadeIn() + slideInVertically(spring(dampingRatio = 0.85f)) { it / 12 }) togetherWith
-          (fadeOut() + slideOutVertically { it / 12 })
+        if (targetState) {
+          (slideInHorizontally(spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMedium)) { it / 4 } +
+            fadeIn(tween(180))) togetherWith
+            (slideOutHorizontally { -it / 6 } + fadeOut(tween(140)))
+        } else {
+          (slideInHorizontally(spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMedium)) { -it / 4 } +
+            fadeIn(tween(180))) togetherWith
+            (slideOutHorizontally { it / 4 } + fadeOut(tween(140)))
+        }
       },
       label = "settings_nav",
     ) { isSettings ->
       if (isSettings) {
         SettingsScreen(
           settings = settings,
-          hazeState = hazeState,
           onBack = { showSettings = false },
+          onDefaultNagEnabledChange = viewModel::updateDefaultNagEnabled,
           onDefaultNagChange = viewModel::updateDefaultNagMinutes,
           onDefaultSoundChange = viewModel::updateDefaultSound,
           onVibrateChange = viewModel::updateVibrateOnAlarm,
-          onFloatingOverlayChange = viewModel::updateUseFloatingOverlay,
         )
       } else {
         Column(
@@ -180,9 +189,8 @@ fun RemWizRootScreen(viewModel: MainScreenViewModel) {
             }
 
             LiquidGlassCard(
-              hazeState = hazeState,
-              cornerRadius = 14.dp,
-              elevation = 8.dp,
+              cornerRadius = 16.dp,
+              elevation = 6.dp,
             ) {
               IconButton(onClick = { showSettings = true }) {
                 Icon(Icons.Rounded.Settings, contentDescription = "Settings", tint = PureWhite)
@@ -190,134 +198,142 @@ fun RemWizRootScreen(viewModel: MainScreenViewModel) {
             }
           }
 
-          // Active / Finished Tabs
-          LiquidGlassCard(
-            hazeState = hazeState,
-            cornerRadius = 18.dp,
-            elevation = 6.dp,
+          // Round-sided Sliding Glide Pill Tab Bar (Active <-> Finished)
+          SlidingTabBar(
+            currentTab = currentTab,
+            activeCount = activeReminders.size,
+            finishedCount = finishedReminders.size,
+            onSelectTab = { currentTab = it },
             modifier = Modifier
               .fillMaxWidth()
               .padding(horizontal = 16.dp),
-          ) {
-            Row(
-              modifier = Modifier
-                .fillMaxWidth()
-                .padding(4.dp),
-              horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-              TabPill(
-                label = "Active (${activeReminders.size})",
-                selected = currentTab == RemWizTab.ACTIVE,
-                onClick = { currentTab = RemWizTab.ACTIVE },
-                modifier = Modifier.weight(1f),
-              )
-              TabPill(
-                label = "Finished (${finishedReminders.size})",
-                selected = currentTab == RemWizTab.FINISHED,
-                onClick = { currentTab = RemWizTab.FINISHED },
-                modifier = Modifier.weight(1f),
-              )
-            }
-          }
+          )
 
           Spacer(Modifier.height(10.dp))
 
-          // Reminders List (takes remaining space above Voice Dock & Ad Banner)
+          // Reminders List with Smooth Horizontal Swap Transition
           Box(
             modifier = Modifier
               .weight(1f)
               .fillMaxWidth(),
           ) {
-            val listToShow = if (currentTab == RemWizTab.ACTIVE) activeReminders else finishedReminders
+            AnimatedContent(
+              targetState = currentTab,
+              transitionSpec = {
+                val toFinished = targetState == RemWizTab.FINISHED
+                val enter = slideInHorizontally(
+                  animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMedium),
+                  initialOffsetX = { if (toFinished) it / 3 else -it / 3 },
+                ) + fadeIn(tween(180))
+                val exit = slideOutHorizontally(
+                  animationSpec = tween(160),
+                  targetOffsetX = { if (toFinished) -it / 3 else it / 3 },
+                ) + fadeOut(tween(140))
+                enter togetherWith exit
+              },
+              label = "tab_swap_transition",
+            ) { tab ->
+              val listToShow = if (tab == RemWizTab.ACTIVE) activeReminders else finishedReminders
 
-            if (listToShow.isEmpty()) {
-              EmptyStateGlassCard(
-                isFinishedTab = currentTab == RemWizTab.FINISHED,
-                hazeState = hazeState,
-                modifier = Modifier
-                  .align(Alignment.Center)
-                  .padding(horizontal = 24.dp),
-              )
-            } else {
-              LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 92.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-              ) {
-                if (currentTab == RemWizTab.FINISHED && finishedReminders.isNotEmpty()) {
-                  item(key = "clear_finished_header") {
-                    Row(
-                      modifier = Modifier.fillMaxWidth(),
-                      horizontalArrangement = Arrangement.End,
-                    ) {
-                      TextButton(onClick = viewModel::clearFinished) {
-                        Text("Clear History", color = CoolSilver, fontSize = 12.sp)
+              if (listToShow.isEmpty()) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                  EmptyStateGlassCard(
+                    isFinishedTab = tab == RemWizTab.FINISHED,
+                    modifier = Modifier.padding(horizontal = 24.dp),
+                  )
+                }
+              } else {
+                LazyColumn(
+                  modifier = Modifier.fillMaxSize(),
+                  contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 92.dp),
+                  verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                  if (tab == RemWizTab.FINISHED && finishedReminders.isNotEmpty()) {
+                    item(key = "clear_finished_header") {
+                      Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                      ) {
+                        TextButton(onClick = viewModel::clearFinished) {
+                          Text("Clear History", color = CoolSilver, fontSize = 12.sp)
+                        }
                       }
                     }
                   }
-                }
 
-                items(items = listToShow, key = { it.id }) { reminder ->
-                  ReminderGlassItemCard(
-                    reminder = reminder,
-                    nowMillis = nowMillis,
-                    hazeState = hazeState,
-                    isFinished = currentTab == RemWizTab.FINISHED,
-                    onClickEdit = {
-                      val zdt = Instant.ofEpochMilli(reminder.triggerAtMillis).atZone(ZoneId.systemDefault())
-                      val h24 = zdt.hour
-                      val isPm = h24 >= 12
-                      val h12 = when {
-                        h24 == 0 -> 12
-                        h24 > 12 -> h24 - 12
-                        else -> h24
-                      }
-                      activeDraft = ReminderDraft(
-                        editingId = reminder.id,
-                        title = reminder.title,
-                        note = reminder.note,
-                        date = zdt.toLocalDate(),
-                        hour12 = h12,
-                        minute = zdt.minute,
-                        isPm = isPm,
-                        timeConfigured = true,
-                        repeatMode = reminder.repeatMode,
-                        weekDaysMask = reminder.weekDaysMask,
-                        customIntervalValue = reminder.customIntervalValue,
-                        customIntervalUnit = reminder.customIntervalUnit,
-                        snoozeEnabled = reminder.snoozeEnabled,
-                        snoozeMinutes = reminder.snoozeMinutes,
-                        soundUri = reminder.soundUri,
-                        soundLabel = reminder.soundLabel,
-                      )
-                    },
-                    onDone = { viewModel.markDone(reminder.id) },
-                    onRepeatNext = { viewModel.markRepeatNext(reminder.id) },
-                    onDelete = { viewModel.deleteReminder(reminder.id) },
-                    modifier = Modifier.animateItem(
-                      fadeInSpec = spring(stiffness = Spring.StiffnessMediumLow),
-                      fadeOutSpec = spring(stiffness = Spring.StiffnessMedium),
-                      placementSpec = spring(
-                        dampingRatio = Spring.DampingRatioMediumBouncy,
-                        stiffness = Spring.StiffnessMediumLow,
+                  items(items = listToShow, key = { it.id }) { reminder ->
+                    ReminderGlassItemCard(
+                      reminder = reminder,
+                      nowMillis = nowMillis,
+                      isFinished = tab == RemWizTab.FINISHED,
+                      onClickEdit = {
+                        val zdt = Instant.ofEpochMilli(reminder.triggerAtMillis).atZone(ZoneId.systemDefault())
+                        val h24 = zdt.hour
+                        val isPm = h24 >= 12
+                        val h12 = when {
+                          h24 == 0 -> 12
+                          h24 > 12 -> h24 - 12
+                          else -> h24
+                        }
+                        activeDraft = ReminderDraft(
+                          editingId = reminder.id,
+                          title = reminder.title,
+                          note = reminder.note,
+                          date = zdt.toLocalDate(),
+                          hour12 = h12,
+                          minute = zdt.minute,
+                          isPm = isPm,
+                          timeConfigured = true,
+                          repeatMode = reminder.repeatMode,
+                          weekDaysMask = reminder.weekDaysMask,
+                          customIntervalValue = reminder.customIntervalValue,
+                          customIntervalUnit = reminder.customIntervalUnit,
+                          snoozeEnabled = reminder.snoozeEnabled,
+                          snoozeMinutes = reminder.snoozeMinutes,
+                          soundUri = reminder.soundUri,
+                          soundLabel = reminder.soundLabel,
+                        )
+                      },
+                      onDone = { viewModel.markDone(reminder.id) },
+                      onRepeatNext = { viewModel.markRepeatNext(reminder.id) },
+                      onDelete = { viewModel.deleteReminder(reminder.id) },
+                      modifier = Modifier.animateItem(
+                        fadeInSpec = spring(stiffness = Spring.StiffnessMedium),
+                        fadeOutSpec = spring(stiffness = Spring.StiffnessMedium),
+                        placementSpec = spring(
+                          dampingRatio = Spring.DampingRatioMediumBouncy,
+                          stiffness = Spring.StiffnessMediumLow,
+                        ),
                       ),
-                    ),
-                  )
+                    )
+                  }
                 }
               }
             }
 
-            // Plus (+) FAB anchored cleanly above the Voice Dock
+            // Plus (+) FAB: default time = current time + 15 minutes
             Box(
               modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(end = 18.dp, bottom = 14.dp)
                 .size(60.dp)
-                .shadow(18.dp, CircleShape)
+                .shadow(16.dp, CircleShape)
                 .clip(CircleShape)
                 .background(PureWhite)
                 .clickable {
+                  val defaultTime = ZonedDateTime.now().plusMinutes(15)
+                  val h24 = defaultTime.hour
+                  val defaultHour12 = when {
+                    h24 == 0 -> 12
+                    h24 > 12 -> h24 - 12
+                    else -> h24
+                  }
                   activeDraft = ReminderDraft(
+                    date = defaultTime.toLocalDate(),
+                    hour12 = defaultHour12,
+                    minute = defaultTime.minute,
+                    isPm = null,
+                    timeConfigured = false,
                     soundUri = settings.defaultSoundUri,
                     soundLabel = settings.defaultSoundLabel,
                     snoozeMinutes = settings.defaultSnoozeMinutes,
@@ -334,9 +350,8 @@ fun RemWizRootScreen(viewModel: MainScreenViewModel) {
             }
           }
 
-          // Separate Voice Quick Task Dock on Main Page
+          // Separate Voice Quick Task Dock
           VoiceQuickTaskDock(
-            hazeState = hazeState,
             onParsedCommand = viewModel::parseVoiceCommand,
             onSaveParsed = viewModel::saveParsedVoiceReminder,
             onOpenInFullEditor = { parsed ->
@@ -365,30 +380,26 @@ fun RemWizRootScreen(viewModel: MainScreenViewModel) {
       }
     }
 
-    // Spring-zoom upward animation from (+) button into the Add/Edit Reminder Card
+    // Smooth hardware-accelerated spring-zoom into Add/Edit Reminder Card (zero Haze lag)
     AnimatedVisibility(
       visible = activeDraft != null,
       enter = scaleIn(
-        initialScale = 0.16f,
-        transformOrigin = TransformOrigin(0.90f, 0.80f),
+        initialScale = 0.85f,
+        transformOrigin = TransformOrigin(0.88f, 0.82f),
         animationSpec = spring(
-          dampingRatio = 0.72f,
-          stiffness = Spring.StiffnessMediumLow,
-        ),
-      ) + fadeIn(animationSpec = spring(stiffness = Spring.StiffnessMedium)),
-      exit = scaleOut(
-        targetScale = 0.16f,
-        transformOrigin = TransformOrigin(0.90f, 0.80f),
-        animationSpec = spring(
-          dampingRatio = 0.85f,
+          dampingRatio = 0.82f,
           stiffness = Spring.StiffnessMedium,
         ),
-      ) + fadeOut(animationSpec = spring(stiffness = Spring.StiffnessMedium)),
+      ) + fadeIn(animationSpec = tween(150)),
+      exit = scaleOut(
+        targetScale = 0.88f,
+        transformOrigin = TransformOrigin(0.88f, 0.82f),
+        animationSpec = tween(140),
+      ) + fadeOut(animationSpec = tween(130)),
     ) {
       activeDraft?.let { draft ->
         AddReminderCardOverlay(
           initialDraft = draft,
-          hazeState = hazeState,
           onCancel = { activeDraft = null },
           onSave = { entity ->
             viewModel.saveReminder(entity)
@@ -401,37 +412,104 @@ fun RemWizRootScreen(viewModel: MainScreenViewModel) {
 }
 
 @Composable
-private fun TabPill(
-  label: String,
-  selected: Boolean,
-  onClick: () -> Unit,
+private fun SlidingTabBar(
+  currentTab: RemWizTab,
+  activeCount: Int,
+  finishedCount: Int,
+  onSelectTab: (RemWizTab) -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  Box(
-    modifier = modifier
-      .clip(RoundedCornerShape(14.dp))
-      .background(if (selected) PureWhite else Color.Transparent)
-      .clickable(onClick = onClick)
-      .padding(vertical = 10.dp),
-    contentAlignment = Alignment.Center,
+  LiquidGlassCard(
+    shape = RoundedCornerShape(50),
+    elevation = 6.dp,
+    modifier = modifier.height(48.dp),
   ) {
-    Text(
-      text = label,
-      color = if (selected) ObsidianBlack else CoolSilver,
-      fontSize = 13.sp,
-      fontWeight = FontWeight.Bold,
-    )
+    BoxWithConstraints(
+      modifier = Modifier
+        .fillMaxSize()
+        .padding(4.dp),
+    ) {
+      val pillWidth = maxWidth / 2
+      val pillOffset by animateDpAsState(
+        targetValue = if (currentTab == RemWizTab.ACTIVE) 0.dp else pillWidth,
+        animationSpec = spring(
+          dampingRatio = 0.78f,
+          stiffness = Spring.StiffnessMedium,
+        ),
+        label = "tab_pill_glide",
+      )
+
+      // Gliding white pill indicator
+      Box(
+        modifier = Modifier
+          .offset(x = pillOffset)
+          .width(pillWidth)
+          .fillMaxHeight()
+          .clip(RoundedCornerShape(50))
+          .background(PureWhite),
+      )
+
+      Row(modifier = Modifier.fillMaxSize()) {
+        val activeSelected = currentTab == RemWizTab.ACTIVE
+        val activeTextColor by animateColorAsState(
+          targetValue = if (activeSelected) ObsidianBlack else CoolSilver,
+          animationSpec = tween(160),
+          label = "active_tab_text",
+        )
+        val finishedTextColor by animateColorAsState(
+          targetValue = if (!activeSelected) ObsidianBlack else CoolSilver,
+          animationSpec = tween(160),
+          label = "finished_tab_text",
+        )
+
+        Box(
+          modifier = Modifier
+            .weight(1f)
+            .fillMaxHeight()
+            .clip(RoundedCornerShape(50))
+            .clickable(
+              interactionSource = remember { MutableInteractionSource() },
+              indication = null,
+            ) { onSelectTab(RemWizTab.ACTIVE) },
+          contentAlignment = Alignment.Center,
+        ) {
+          Text(
+            text = "Active ($activeCount)",
+            color = activeTextColor,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold,
+          )
+        }
+
+        Box(
+          modifier = Modifier
+            .weight(1f)
+            .fillMaxHeight()
+            .clip(RoundedCornerShape(50))
+            .clickable(
+              interactionSource = remember { MutableInteractionSource() },
+              indication = null,
+            ) { onSelectTab(RemWizTab.FINISHED) },
+          contentAlignment = Alignment.Center,
+        ) {
+          Text(
+            text = "Finished ($finishedCount)",
+            color = finishedTextColor,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold,
+          )
+        }
+      }
+    }
   }
 }
 
 @Composable
 private fun EmptyStateGlassCard(
   isFinishedTab: Boolean,
-  hazeState: HazeState?,
   modifier: Modifier = Modifier,
 ) {
   LiquidGlassCard(
-    hazeState = hazeState,
     cornerRadius = 24.dp,
     modifier = modifier.fillMaxWidth(),
   ) {
@@ -472,7 +550,6 @@ private fun EmptyStateGlassCard(
 private fun ReminderGlassItemCard(
   reminder: ReminderEntity,
   nowMillis: Long,
-  hazeState: HazeState?,
   isFinished: Boolean,
   onClickEdit: () -> Unit,
   onDone: () -> Unit,
@@ -482,56 +559,32 @@ private fun ReminderGlassItemCard(
 ) {
   val zdt = Instant.ofEpochMilli(reminder.triggerAtMillis).atZone(ZoneId.systemDefault())
   val timeFormatted = zdt.format(DateTimeFormatter.ofPattern("h:mm a • EEE, MMM d"))
-  val countdown = RecurrenceEngine.formatTimeRemaining(reminder.triggerAtMillis, nowMillis)
+  val isMissed = !isFinished && nowMillis > reminder.triggerAtMillis
+  val statusMessage = RecurrenceEngine.formatReminderStatusLine(reminder.triggerAtMillis, nowMillis)
 
   LiquidGlassCard(
-    hazeState = hazeState,
     cornerRadius = 22.dp,
-    elevation = 12.dp,
+    elevation = 10.dp,
+    isMissedAlert = isMissed,
     modifier = modifier
       .fillMaxWidth()
       .clickable(enabled = !isFinished, onClick = onClickEdit),
   ) {
     Column(modifier = Modifier.padding(16.dp)) {
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.Top,
-      ) {
-        Column(modifier = Modifier.weight(1f)) {
-          Text(
-            text = reminder.title,
-            color = PureWhite,
-            fontSize = 17.sp,
-            fontWeight = FontWeight.Bold,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-          )
-          Spacer(Modifier.height(3.dp))
-          Text(
-            text = timeFormatted,
-            color = SoftWhite,
-            fontSize = 13.sp,
-          )
-        }
-
-        if (!isFinished) {
-          Box(
-            modifier = Modifier
-              .clip(RoundedCornerShape(10.dp))
-              .background(Color(0x26FFFFFF))
-              .border(1.dp, GlassBorderSubtle, RoundedCornerShape(10.dp))
-              .padding(horizontal = 10.dp, vertical = 5.dp),
-          ) {
-            Text(
-              text = countdown,
-              color = PureWhite,
-              fontSize = 11.sp,
-              fontWeight = FontWeight.Bold,
-            )
-          }
-        }
-      }
+      Text(
+        text = reminder.title,
+        color = PureWhite,
+        fontSize = 17.sp,
+        fontWeight = FontWeight.Bold,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+      )
+      Spacer(Modifier.height(3.dp))
+      Text(
+        text = timeFormatted,
+        color = SoftWhite,
+        fontSize = 13.sp,
+      )
 
       if (reminder.isRepeating) {
         Spacer(Modifier.height(6.dp))
@@ -553,7 +606,7 @@ private fun ReminderGlassItemCard(
           text = reminder.note,
           color = MutedGrey,
           fontSize = 12.sp,
-          maxLines = 2,
+          maxLines = 3,
           overflow = TextOverflow.Ellipsis,
         )
       }
@@ -566,15 +619,15 @@ private fun ReminderGlassItemCard(
         verticalAlignment = Alignment.CenterVertically,
       ) {
         Text(
-          text = buildString {
-            append(reminder.soundLabel)
-            if (reminder.snoozeEnabled) append(" • Snooze ${reminder.snoozeMinutes}m")
-          },
-          color = MutedGrey,
-          fontSize = 11.sp,
-          maxLines = 1,
+          text = if (isFinished) "Completed" else statusMessage,
+          color = if (isMissed) Color(0xFFFF8A80) else CoolSilver,
+          fontSize = 11.5.sp,
+          fontWeight = if (isMissed) FontWeight.SemiBold else FontWeight.Normal,
+          maxLines = 2,
           overflow = TextOverflow.Ellipsis,
-          modifier = Modifier.weight(1f),
+          modifier = Modifier
+            .weight(1f)
+            .padding(end = 8.dp),
         )
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -582,25 +635,25 @@ private fun ReminderGlassItemCard(
             if (reminder.isRepeating) {
               Box(
                 modifier = Modifier
-                  .clip(RoundedCornerShape(12.dp))
+                  .clip(RoundedCornerShape(50))
                   .background(Color(0x22FFFFFF))
-                  .border(1.dp, GlassBorderSubtle, RoundedCornerShape(12.dp))
+                  .border(1.dp, GlassBorderSubtle, RoundedCornerShape(50))
                   .clickable(onClick = onRepeatNext)
-                  .padding(horizontal = 10.dp, vertical = 6.dp),
+                  .padding(horizontal = 12.dp, vertical = 7.dp),
               ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                   Icon(Icons.Rounded.Repeat, contentDescription = null, tint = PureWhite, modifier = Modifier.size(14.dp))
                   Spacer(Modifier.width(4.dp))
-                  Text("Next", color = PureWhite, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                  Text("Repeat", color = PureWhite, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
               }
             }
             Box(
               modifier = Modifier
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(50))
                 .background(PureWhite)
                 .clickable(onClick = onDone)
-                .padding(horizontal = 12.dp, vertical = 6.dp),
+                .padding(horizontal = 14.dp, vertical = 7.dp),
             ) {
               Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Rounded.Check, contentDescription = null, tint = ObsidianBlack, modifier = Modifier.size(14.dp))
