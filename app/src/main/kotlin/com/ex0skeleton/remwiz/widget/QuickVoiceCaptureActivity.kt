@@ -275,9 +275,9 @@ private fun QuickVoiceCaptureScreen(
 
           Text(
             text = when {
-              isListening -> "Listening... Tap check when done"
+              isListening -> "Listening... Say: \"Drink water at 6:30 PM\""
               errorText != null -> errorText!!
-              else -> "Speak freely in any order (tap mic to start)"
+              else -> "Try: \"Drink water at 6:30 PM\""
             },
             color = CoolSilver,
             fontSize = 13.sp,

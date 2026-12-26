@@ -193,12 +193,14 @@ class OfflineSpeechSession(
         }
 
         if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
-          if (lastPartial.isNotBlank()) {
-            accumulatedChunks += lastPartial.trim()
-            lastPartial = ""
-            onTranscriptUpdate(accumulatedChunks.joinToString(", "))
+          active = false
+          val candidate = (accumulatedChunks + lastPartial).joinToString(" ").trim()
+          destroyRecognizer()
+          if (candidate.isNotBlank()) {
+            onFinalTranscript(candidate)
+          } else {
+            onError("Didn't catch that. Tap to try again.")
           }
-          mainHandler.postDelayed({ startSingleListenPass() }, 150L)
           return
         }
 
@@ -218,14 +220,13 @@ class OfflineSpeechSession(
           ?.firstOrNull()
           .orEmpty()
           .trim()
+        active = false
         lastPartial = ""
+        destroyRecognizer()
         if (text.isNotBlank()) {
-          accumulatedChunks += text
-          onTranscriptUpdate(accumulatedChunks.joinToString(", "))
-        }
-        if (active) {
-          // Continue listening for further corrections/details until user taps Done
-          mainHandler.postDelayed({ startSingleListenPass() }, 140L)
+          onFinalTranscript(text)
+        } else {
+          onError("Didn't catch that. Tap to try again.")
         }
       }
 
@@ -410,9 +411,9 @@ fun VoiceQuickTaskDock(
         Column(modifier = Modifier.weight(1f)) {
           if (isListening) {
             Text(
-              text = "Listening... Tap check when done",
+              text = "Listening... Say: \"Drink water at 6:30 PM\"",
               color = PureWhite,
-              fontSize = 14.sp,
+              fontSize = 13.5.sp,
               fontWeight = FontWeight.SemiBold,
             )
           } else {
@@ -423,7 +424,7 @@ fun VoiceQuickTaskDock(
               fontWeight = FontWeight.SemiBold,
             )
             Text(
-              text = "Speak freely in any order (tap mic to start)",
+              text = "Try: \"Drink water at 6:30 PM\"",
               color = CoolSilver,
               fontSize = 12.sp,
               maxLines = 1,
